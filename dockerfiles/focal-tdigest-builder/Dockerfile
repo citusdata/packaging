@@ -64,6 +64,7 @@ RUN dpkg-query -W -f='${Package} ${Version}\n' debhelper postgresql-common-dev d
 
 COPY scripts/build_tdigest_focal /usr/local/bin/build_tdigest_focal
 COPY scripts/resolve_tdigest_focal /usr/local/bin/resolve_tdigest_focal
+COPY scripts/install_focal_pg_debs /usr/local/bin/install_focal_pg_debs
 RUN chmod +x /usr/local/bin/build_tdigest_focal
 
 VOLUME /packages

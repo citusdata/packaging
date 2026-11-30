@@ -44,6 +44,27 @@ By default, `build_packages` builds on _all_ supported operating systems. Edit `
 
 Debian 11 (Bullseye) is no longer supported following the end of Debian LTS on August 31, 2026. Use Debian 12 (Bookworm) or Debian 13 (Trixie) instead.
 
+### Building tdigest for custom focal PostgreSQL packages
+
+The **Build tdigest (focal)** workflow can use the `postgresql-all-focal`
+artifact from a PostgreSQL focal build instead of the archived PGDG binaries.
+Under **Run workflow**, set:
+
+- `tdigest_version`: `1.4.5`
+- `pg_versions`: `13 14 15 16`
+- `pg_run_id`: `44321965761` (the PostgreSQL validation build linked in #1244)
+
+The artifact must not have expired and must include matching server, client,
+and server-development packages for every requested major. Both the build and
+the clean-install/upgrade smoke tests use that package set. Installed custom
+packages are held and their exact versions verified so APT cannot silently
+substitute archived packages. The output's `tdigest-source.env` records the
+PostgreSQL development-package versions used to compile each extension.
+
+Leave `pg_run_id` blank to retain the default archive-based builds (PG11-16).
+For local builds, mount the combined artifact directory in the builder and set
+`PG_DEBS_DIR` to that directory, with `PG_VERSIONS` selecting its majors.
+
 ### Updating Dockerfiles
 
 `update_dockerfiles` generates a new set of Dockerfiles. This repository has automated builds configured, so if you need to change the Docker images, run `update_dockerfiles`, commit the resulting Dockerfile changes, and push.
