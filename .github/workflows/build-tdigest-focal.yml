@@ -27,7 +27,7 @@ on:
         required: false
         default: ""
       pg_run_id:
-        description: "Optional successful build-pg-focal run ID supplying postgresql-all-focal. Set pg_versions to majors present in that artifact."
+        description: "Optional successful build-pg-focal run ID supplying custom PG13-16 packages. PG11-12 always use the archive."
         required: false
         default: ""
       run_tests:
