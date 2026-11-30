@@ -145,12 +145,17 @@ check_percentile() {
 }
 
 note "[3/6] Scenario A: clean install"
-for v in ${PG_VERSIONS}; do
-  apt-get install -y -qq "postgresql-${v}" >/dev/null 2>&1
-done
+if [ -z "${PG_DEBS_DIR:-}" ]; then
+  for v in ${PG_VERSIONS}; do
+    apt-get install -y -qq "postgresql-${v}" >/dev/null 2>&1
+  done
+fi
 dpkg -i "${debs[@]}" || apt-get --fix-broken install -y
 if ! apt-get --fix-broken install -y >/dev/null 2>&1; then
   err "apt --fix-broken install failed after clean install"
+fi
+if [ -n "${PG_DEBS_DIR:-}" ]; then
+  bash "$(dirname "${BASH_SOURCE[0]}")/install_focal_pg_debs" verify
 fi
 
 for v in ${PG_VERSIONS}; do
@@ -192,6 +197,9 @@ if [ "${#upgrade_majors[@]}" -gt 0 ]; then
   if ! apt-get --fix-broken install -y >/dev/null 2>&1; then
     err "apt --fix-broken install failed after upgrade over archived packages"
   fi
+  if [ -n "${PG_DEBS_DIR:-}" ]; then
+    bash "$(dirname "${BASH_SOURCE[0]}")/install_focal_pg_debs" verify
+  fi
 fi
 
 note "[5/6] Verifying the extension upgrades and works after the package upgrade"
@@ -209,9 +217,6 @@ for v in "${upgrade_majors[@]}"; do
 done
 
 note "[6/6] Result"
-if [ -n "${PG_DEBS_DIR:-}" ]; then
-  bash "$(dirname "${BASH_SOURCE[0]}")/install_focal_pg_debs" verify
-fi
 if [ "${fail}" -ne 0 ]; then
   echo "SMOKE TEST FAILED" >&2
   exit 1

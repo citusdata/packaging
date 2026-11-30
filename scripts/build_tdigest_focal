@@ -59,6 +59,10 @@ RUN_TESTS="${RUN_TESTS:-0}"
 
 OUTPUT_DIR="${OUTPUT_DIR:-/packages/focal/tdigest}"
 WORK="${WORK_DIR:-/build}"
+if [ -n "${PG_DEBS_DIR:-}" ]; then
+  PG_DEBS_DIR="$(cd "${PG_DEBS_DIR}" && pwd)"
+  export PG_DEBS_DIR
+fi
 
 export DEBEMAIL="${DEBEMAIL:-packaging@citusdata.com}"
 export DEBFULLNAME="${DEBFULLNAME:-Citus Data}"
@@ -173,6 +177,9 @@ if [ -n "${PG_DEBS_DIR:-}" ]; then
   bash "${SCRIPT_DIR}/install_focal_pg_debs" verify
 fi
 dpkg-buildpackage -b -uc -us
+if [ -n "${PG_DEBS_DIR:-}" ]; then
+  bash "${SCRIPT_DIR}/install_focal_pg_debs" verify
+fi
 
 echo "==> Stage artifacts for validation"
 STAGING_DIR="${WORK}/artifacts"
@@ -227,8 +234,8 @@ printf '%s\n' "${resolved}" > "${STAGING_DIR}/tdigest-source.env"
 printf '%s\n' "PACKAGING_SRC_VERSION=${PACKAGING_SRC_VERSION}" \
   "TARGET_VERSION=${TARGET_VERSION}" >> "${STAGING_DIR}/tdigest-source.env"
 for v in ${PG_VERSIONS}; do
-  printf 'PG%s_BUILD_VERSION=%s\n' "${v}" \
-    "$(dpkg-query -W -f='${Version}' "postgresql-server-dev-${v}")" \
+  pg_build_version="$(dpkg-query -W -f='${Version}' "postgresql-server-dev-${v}")"
+  printf 'PG%s_BUILD_VERSION=%s\n' "${v}" "${pg_build_version}" \
     >> "${STAGING_DIR}/tdigest-source.env"
 done
 

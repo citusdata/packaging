@@ -4,6 +4,16 @@ set -euo pipefail
 
 PG_DEBS_DIR="${PG_DEBS_DIR:?Set PG_DEBS_DIR to the PostgreSQL artifact directory}"
 PG_VERSIONS="${PG_VERSIONS:?Set PG_VERSIONS to the requested majors}"
+read -r -a majors <<< "${PG_VERSIONS}"
+[[ "${PG_VERSIONS}" != *$'\n'* && ${#majors[@]} -gt 0 ]] || {
+  echo "ERROR: PG_VERSIONS must be a space-separated list of majors 11-16" >&2; exit 1;
+}
+for v in "${majors[@]}"; do
+  case "${v}" in
+    11|12|13|14|15|16) ;;
+    *) echo "ERROR: unsupported PostgreSQL major '${v}'; supported range is 11-16" >&2; exit 1 ;;
+  esac
+done
 mode="${1:-install}"
 case "${mode}" in
   install|verify) ;;
@@ -25,7 +35,7 @@ for deb in "${debs[@]}"; do
   }
   versions[${package}]="$(dpkg-deb -f "${deb}" Version)"
 done
-for v in ${PG_VERSIONS}; do
+for v in "${majors[@]}"; do
   for package in "postgresql-${v}" "postgresql-client-${v}" "postgresql-server-dev-${v}"; do
     [ -n "${versions[${package}]:-}" ] || {
       echo "ERROR: PostgreSQL artifact is missing ${package}" >&2; exit 1;
@@ -46,12 +56,12 @@ if [ "${mode}" = install ]; then
 fi
 
 for package in "${!versions[@]}"; do
-  actual="$(dpkg-query -W -f='${Status} ${Version}' "${package}")"
-  [ "${actual}" = "install ok installed ${versions[${package}]}" ] || {
+  actual="$(dpkg-query -W -f='${db:Status-Status} ${Version}' "${package}")"
+  [ "${actual}" = "installed ${versions[${package}]}" ] || {
     echo "ERROR: ${package}: '${actual}', expected ${versions[${package}]}" >&2; exit 1;
   }
 done
-for v in ${PG_VERSIONS}; do
+for v in "${majors[@]}"; do
   echo "Verified PG${v}: ${versions[postgresql-${v}]}"
   "/usr/lib/postgresql/${v}/bin/pg_config" --version
 done
