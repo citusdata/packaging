@@ -61,6 +61,11 @@ packages are held and their exact versions verified so APT cannot silently
 substitute archived packages. The output's `tdigest-source.env` records the
 PostgreSQL development-package versions used to compile each extension.
 
+Custom builds replace the archived `postgresql-all` and
+`postgresql-server-dev-all` build dependencies with the requested majors and
+`postgresql-common-dev` tooling. This avoids pulling in PG17 and upgrading the
+held custom libraries; optional regression tests also use only requested majors.
+
 Leave `pg_run_id` blank to retain the default archive-based builds (PG11-16).
 For local builds, mount the combined artifact directory in the builder and set
 `PG_DEBS_DIR` to that directory, with `PG_VERSIONS` selecting its majors.

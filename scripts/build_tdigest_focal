@@ -143,6 +143,20 @@ echo "==> [4/6] Target PostgreSQL majors: ${PG_VERSIONS}"
 # debian/control.in so only the requested majors are declared and built.
 read -r -a majors <<< "${PG_VERSIONS}"
 printf '%s\n' "${majors[@]}" > debian/pgversions
+if [ -n "${PG_DEBS_DIR:-}" ]; then
+  # The archive's -all metapackages pull in PG17, whose libraries conflict with
+  # the held custom package set. Keep the build tools and only requested majors.
+  PG_VERSIONS="${PG_VERSIONS}" perl -0pi -e '
+    my @majors = split " ", $ENV{PG_VERSIONS};
+    my $dev = join(", ", "postgresql-common-dev",
+      map { "postgresql-server-dev-$_" } @majors);
+    my $servers = join(", ", map { "postgresql-$_ <!nocheck>" } @majors);
+    s/^([ \t]*)postgresql-server-dev-all,[ \t]*$/${1}${dev},/mg == 1
+      or die "ERROR: expected one postgresql-server-dev-all dependency in debian/control.in\n";
+    s/^([ \t]*)postgresql-all[ \t]+<!nocheck>,[ \t]*$/${1}${servers},/mg == 1
+      or die "ERROR: expected one postgresql-all <!nocheck> dependency in debian/control.in\n";
+  ' debian/control.in
+fi
 pg_buildext updatecontrol
 echo "    binary packages now declared:"
 grep '^Package:' debian/control | sed 's/^/      /'
