@@ -72,6 +72,14 @@ jobs:
           run-id: ${{ inputs.pg_run_id }}
           github-token: ${{ github.token }}
 
+      - name: Preserve custom PostgreSQL packages for smoke tests
+        if: ${{ inputs.pg_run_id != '' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: tdigest-focal-pg-deb
+          path: pg-debs/*.deb
+          if-no-files-found: error
+
       - name: Validate majors and resolve tdigest source
         id: source
         shell: bash
@@ -186,10 +194,8 @@ jobs:
         if: ${{ inputs.pg_run_id != '' }}
         uses: actions/download-artifact@v4
         with:
-          name: postgresql-all-focal
+          name: tdigest-focal-pg-deb
           path: pg-debs
-          run-id: ${{ inputs.pg_run_id }}
-          github-token: ${{ github.token }}
 
       - name: Download built packages
         uses: actions/download-artifact@v4

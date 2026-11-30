@@ -52,7 +52,7 @@ Under **Run workflow**, set:
 
 - `tdigest_version`: `1.4.5`
 - `pg_versions`: `13 14 15 16`
-- `pg_run_id`: `44321965761` (the PostgreSQL validation build linked in #1244)
+- `pg_run_id`: `44321965761` 
 
 The artifact must not have expired and must include matching server, client,
 and server-development packages for every requested major. Both the build and
