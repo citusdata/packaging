@@ -29,14 +29,16 @@
 #   build_tdigest_focal                                   # latest for PG11..16
 #   TDIGEST_VERSION=<version> build_tdigest_focal          # specific release
 #   PG_VERSIONS="15 16" RUN_TESTS=1 build_tdigest_focal
+#   PG_DEBS_DIR=/pg-debs PG_VERSIONS="13 14 15 16" build_tdigest_focal
 
 set -euo pipefail
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 # ----------------------------------------------------------------------------
 # Inputs (override via env)
 # ----------------------------------------------------------------------------
 # Validate inputs and resolve latest before doing any package installation.
-resolved="$(bash "$(dirname "${BASH_SOURCE[0]}")/resolve_tdigest_focal")"
+resolved="$(bash "${SCRIPT_DIR}/resolve_tdigest_focal")"
 while IFS='=' read -r key value; do
   export "${key}=${value}"
 done <<< "${resolved}"
@@ -75,6 +77,9 @@ cd "${WORK}/packaging"
 
 echo "==> [1/6] Fetch archived focal debian/ packaging"
 apt-get update
+if [ -n "${PG_DEBS_DIR:-}" ]; then
+  bash "${SCRIPT_DIR}/install_focal_pg_debs"
+fi
 # apt-get source validates against the archive's signed Release file.
 apt-get source "tdigest${PACKAGING_SRC_VERSION:+=$PACKAGING_SRC_VERSION}"
 PKG_DIR="$(find "${WORK}/packaging" -maxdepth 1 -type d -name 'tdigest-*' -exec test -d '{}/debian' \; -print | head -1)"
@@ -164,6 +169,9 @@ mk-build-deps --install --remove \
   debian/control
 
 echo "==> [6/6] Build binary packages (DEB_BUILD_OPTIONS='${BUILD_OPTIONS}')"
+if [ -n "${PG_DEBS_DIR:-}" ]; then
+  bash "${SCRIPT_DIR}/install_focal_pg_debs" verify
+fi
 dpkg-buildpackage -b -uc -us
 
 echo "==> Stage artifacts for validation"
@@ -218,6 +226,11 @@ done
 printf '%s\n' "${resolved}" > "${STAGING_DIR}/tdigest-source.env"
 printf '%s\n' "PACKAGING_SRC_VERSION=${PACKAGING_SRC_VERSION}" \
   "TARGET_VERSION=${TARGET_VERSION}" >> "${STAGING_DIR}/tdigest-source.env"
+for v in ${PG_VERSIONS}; do
+  printf 'PG%s_BUILD_VERSION=%s\n' "${v}" \
+    "$(dpkg-query -W -f='${Version}' "postgresql-server-dev-${v}")" \
+    >> "${STAGING_DIR}/tdigest-source.env"
+done
 
 echo "==> Replace previous tdigest artifacts in ${OUTPUT_DIR}"
 # Touch the persistent output only after the entire new set passes validation.

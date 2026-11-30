@@ -26,6 +26,10 @@ on:
         description: "Optional SHA-256 for the GitHub tag tarball. Blank = use the release ZIP and its GitHub-published digest."
         required: false
         default: ""
+      pg_run_id:
+        description: "Optional successful build-pg-focal run ID supplying postgresql-all-focal. Set pg_versions to majors present in that artifact."
+        required: false
+        default: ""
       run_tests:
         description: "Run upstream regression suite (1=yes, much slower)"
         required: false
@@ -36,6 +40,7 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -58,6 +63,15 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v6
 
+      - name: Download custom PostgreSQL packages
+        if: ${{ inputs.pg_run_id != '' }}
+        uses: actions/download-artifact@v4
+        with:
+          name: postgresql-all-focal
+          path: pg-debs
+          run-id: ${{ inputs.pg_run_id }}
+          github-token: ${{ github.token }}
+
       - name: Validate majors and resolve tdigest source
         id: source
         shell: bash
@@ -79,6 +93,7 @@ jobs:
       - name: Build tdigest packages
         run: |
           mkdir -p packages
+          mkdir -p pg-debs
           docker run --rm \
             -e TDIGEST_VERSION="${TDIGEST_VERSION}" \
             -e PG_VERSIONS="${PG_VERSIONS}" \
@@ -86,6 +101,8 @@ jobs:
             -e UPSTREAM_URL="${UPSTREAM_URL}" \
             -e UPSTREAM_FORMAT="${UPSTREAM_FORMAT}" \
             -e RUN_TESTS="${RUN_TESTS}" \
+            -e PG_DEBS_DIR="${{ inputs.pg_run_id != '' && '/pg-debs' || '' }}" \
+            -v "${PWD}/pg-debs:/pg-debs:ro" \
             -v "${PWD}/packages:/packages" \
             focal-tdigest-builder
           echo "Built packages:"
@@ -165,6 +182,15 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v6
 
+      - name: Download custom PostgreSQL packages
+        if: ${{ inputs.pg_run_id != '' }}
+        uses: actions/download-artifact@v4
+        with:
+          name: postgresql-all-focal
+          path: pg-debs
+          run-id: ${{ inputs.pg_run_id }}
+          github-token: ${{ github.token }}
+
       - name: Download built packages
         uses: actions/download-artifact@v4
         with:
@@ -178,11 +204,15 @@ jobs:
         # PGDG's archived tdigest (the in-place upgrade path), then runs
         # CREATE EXTENSION / ALTER EXTENSION UPDATE on every major.
         run: |
+          mkdir -p pg-debs
           docker run --rm \
             -v "${PWD}/debs:/debs:ro" \
+            -v "${PWD}/pg-debs:/pg-debs:ro" \
+            -v "${PWD}/scripts/install_focal_pg_debs:/usr/local/bin/install_focal_pg_debs:ro" \
             -v "${PWD}/scripts/smoke_test_focal_tdigest_debs:/usr/local/bin/smoke_test_focal_tdigest_debs:ro" \
             -e DEBS_DIR=/debs \
             -e PG_VERSIONS="${PG_VERSIONS}" \
             -e EXPECTED_TDIGEST="${TDIGEST_VERSION}" \
+            -e PG_DEBS_DIR="${{ inputs.pg_run_id != '' && '/pg-debs' || '' }}" \
             ubuntu:20.04 \
             /usr/local/bin/smoke_test_focal_tdigest_debs

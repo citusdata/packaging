@@ -22,6 +22,7 @@
 #   EXPECTED_TDIGEST    expected extension version             (required)
 #   OLD_TDIGEST         PGDG baseline override (default newest compatible runtime/dbgsym pair)
 #   PGDG_ARCHIVE_SUITE  archive suite to enable                (default focal-pgdg)
+#   PG_DEBS_DIR         optional custom PostgreSQL artifact directory
 
 set -euo pipefail
 
@@ -68,6 +69,10 @@ curl -fsSL https://www.postgresql.org/media/keys/ACCC4CF8.asc \
 echo "deb [signed-by=/usr/share/keyrings/pgdg-archive.gpg] ${PGDG_ARCHIVE_URL} ${PGDG_ARCHIVE_SUITE} main 11 12 13 14 15 16" \
   > /etc/apt/sources.list.d/pgdg-archive.list
 apt-get update -qq
+
+if [ -n "${PG_DEBS_DIR:-}" ]; then
+  bash "$(dirname "${BASH_SOURCE[0]}")/install_focal_pg_debs"
+fi
 
 # Resolve before installing our packages so their versions cannot influence the
 # APT candidates. Prefer a genuine extension upgrade; fall back to same-version
@@ -204,6 +209,9 @@ for v in "${upgrade_majors[@]}"; do
 done
 
 note "[6/6] Result"
+if [ -n "${PG_DEBS_DIR:-}" ]; then
+  bash "$(dirname "${BASH_SOURCE[0]}")/install_focal_pg_debs" verify
+fi
 if [ "${fail}" -ne 0 ]; then
   echo "SMOKE TEST FAILED" >&2
   exit 1
