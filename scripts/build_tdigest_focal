@@ -30,6 +30,7 @@
 #   TDIGEST_VERSION=<version> build_tdigest_focal          # specific release
 #   PG_VERSIONS="15 16" RUN_TESTS=1 build_tdigest_focal
 #   PG_DEBS_DIR=/pg-debs PG_VERSIONS="13 14 15 16" build_tdigest_focal
+#   PG_DEBS_DIR=/pg-debs build_tdigest_focal               # archive PG11-12, custom PG13-16
 
 set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"

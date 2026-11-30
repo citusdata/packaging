@@ -51,11 +51,16 @@ artifact from a PostgreSQL focal build instead of the archived PGDG binaries.
 Under **Run workflow**, set:
 
 - `tdigest_version`: `1.4.5`
-- `pg_versions`: `13 14 15 16`
-- `pg_run_id`: `44321965761` 
+- `pg_versions`: `11 12 13 14 15 16`
+- `pg_run_id`: `44321965761`
+
+In one run, PG11-12 use archived PostgreSQL packages and PG13-16 use the custom
+artifact. Only requested PG13-16 majors are taken from the artifact; PG11-12
+packages in the artifact are ignored.
 
 The artifact must not have expired and must include matching server, client,
-and server-development packages for every requested major. Both the build and
+and server-development packages for every requested major from PG13 onward.
+A missing custom package fails rather than falling back to the archive. Both the build and
 the clean-install/upgrade smoke tests use that package set. Installed custom
 packages are held and their exact versions verified so APT cannot silently
 substitute archived packages. The output's `tdigest-source.env` records the
@@ -68,7 +73,8 @@ held custom libraries; optional regression tests also use only requested majors.
 
 Leave `pg_run_id` blank to retain the default archive-based builds (PG11-16).
 For local builds, mount the combined artifact directory in the builder and set
-`PG_DEBS_DIR` to that directory, with `PG_VERSIONS` selecting its majors.
+`PG_DEBS_DIR` to that directory, with `PG_VERSIONS` selecting all majors to build.
+The same PG11-12 archive / PG13-16 custom split applies locally.
 
 ### Updating Dockerfiles
 

@@ -22,7 +22,7 @@
 #   EXPECTED_TDIGEST    expected extension version             (required)
 #   OLD_TDIGEST         PGDG baseline override (default newest compatible runtime/dbgsym pair)
 #   PGDG_ARCHIVE_SUITE  archive suite to enable                (default focal-pgdg)
-#   PG_DEBS_DIR         optional custom PostgreSQL artifact directory
+#   PG_DEBS_DIR         optional custom PG13-16 artifact directory (PG11-12 use the archive)
 
 set -euo pipefail
 
