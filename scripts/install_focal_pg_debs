@@ -1,0 +1,80 @@
+#!/bin/bash
+# Use archived PG11-12 and install or verify exact custom PG13-16 packages.
+set -euo pipefail
+
+PG_DEBS_DIR="${PG_DEBS_DIR:?Set PG_DEBS_DIR to the PostgreSQL artifact directory}"
+PG_VERSIONS="${PG_VERSIONS:?Set PG_VERSIONS to the requested majors}"
+read -r -a majors <<< "${PG_VERSIONS}"
+[[ "${PG_VERSIONS}" != *$'\n'* && ${#majors[@]} -gt 0 ]] || {
+  echo "ERROR: PG_VERSIONS must be a space-separated list of majors 11-16" >&2; exit 1;
+}
+custom_majors=()
+archive_packages=()
+for v in "${majors[@]}"; do
+  case "${v}" in
+    11|12) archive_packages+=("postgresql-${v}" "postgresql-client-${v}" "postgresql-server-dev-${v}") ;;
+    13|14|15|16) custom_majors+=("${v}") ;;
+    *) echo "ERROR: unsupported PostgreSQL major '${v}'; supported range is 11-16" >&2; exit 1 ;;
+  esac
+done
+mode="${1:-install}"
+case "${mode}" in
+  install|verify) ;;
+  *) echo "ERROR: expected install or verify" >&2; exit 1 ;;
+esac
+
+artifact_debs=()
+if [ "${#custom_majors[@]}" -gt 0 ]; then
+  shopt -s nullglob
+  artifact_debs=("${PG_DEBS_DIR}"/*.deb)
+  shopt -u nullglob
+  [ "${#artifact_debs[@]}" -gt 0 ] || {
+    echo "ERROR: no PostgreSQL packages in ${PG_DEBS_DIR}" >&2; exit 1;
+  }
+fi
+
+declare -A versions
+debs=()
+for deb in "${artifact_debs[@]}"; do
+  package="$(dpkg-deb -f "${deb}" Package)"
+  if [[ "${package}" =~ ^postgresql-([a-z0-9]+-)*([0-9]+)(-dbgsym)?$ ]]; then
+    [[ " ${custom_majors[*]} " == *" ${BASH_REMATCH[2]} "* ]] || continue
+  fi
+  [ -z "${versions[${package}]:-}" ] || {
+    echo "ERROR: duplicate PostgreSQL package ${package}" >&2; exit 1;
+  }
+  versions[${package}]="$(dpkg-deb -f "${deb}" Version)"
+  debs+=("${deb}")
+done
+for v in "${custom_majors[@]}"; do
+  for package in "postgresql-${v}" "postgresql-client-${v}" "postgresql-server-dev-${v}"; do
+    [ -n "${versions[${package}]:-}" ] || {
+      echo "ERROR: PostgreSQL artifact is missing ${package}" >&2; exit 1;
+    }
+    [ "${versions[${package}]}" = "${versions[postgresql-${v}]}" ] || {
+      echo "ERROR: ${package} does not match the PG${v} server version" >&2; exit 1;
+    }
+  done
+done
+
+if [ "${mode}" = install ]; then
+  # Avoid automatic cluster startup inside build containers.
+  printf '#!/bin/sh\nexit 101\n' > /usr/sbin/policy-rc.d
+  chmod +x /usr/sbin/policy-rc.d
+  apt-get install -y --no-install-recommends --allow-downgrades "${debs[@]}" "${archive_packages[@]}"
+  # Dependency resolution must fail rather than replace custom packages.
+  if [ "${#debs[@]}" -gt 0 ]; then
+    apt-mark hold "${!versions[@]}"
+  fi
+fi
+
+for package in "${!versions[@]}"; do
+  actual="$(dpkg-query -W -f='${db:Status-Status} ${Version}' "${package}")"
+  [ "${actual}" = "installed ${versions[${package}]}" ] || {
+    echo "ERROR: ${package}: '${actual}', expected ${versions[${package}]}" >&2; exit 1;
+  }
+done
+for v in "${custom_majors[@]}"; do
+  echo "Verified PG${v}: ${versions[postgresql-${v}]}"
+  "/usr/lib/postgresql/${v}/bin/pg_config" --version
+done
