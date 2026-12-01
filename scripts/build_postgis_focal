@@ -42,8 +42,10 @@
 #   build_postgis_focal                                   # 3.6.4 for PG12..16
 #   POSTGIS_VERSION=3.6.5 build_postgis_focal
 #   PG_VERSIONS="15 16" RUN_TESTS=1 build_postgis_focal
+#   PG_DEBS_DIR=/pg-debs build_postgis_focal              # archive PG12, custom PG13-16
 
 set -euo pipefail
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 # ----------------------------------------------------------------------------
 # Inputs (override via env)
@@ -52,7 +54,13 @@ POSTGIS_VERSION="${POSTGIS_VERSION:-3.6.4}"
 
 # PostGIS 3.6 supports PostgreSQL 12-18. PG11 is intentionally unsupported here:
 # it must stay on PGDG's PostGIS 3.3.x.
-PG_VERSIONS="${PG_VERSIONS:-12 13 14 15 16}"
+export PG_VERSIONS="${PG_VERSIONS:-12 13 14 15 16}"
+for v in ${PG_VERSIONS}; do
+  case "${v}" in
+    12|13|14|15|16) ;;
+    *) echo "ERROR: unsupported PostgreSQL major '${v}'; supported range is 12-16" >&2; exit 1 ;;
+  esac
+done
 
 # The last focal postgis source package PGDG published. Its debian/ is frozen
 # (focal is EOL); override only if the archive is ever re-touched.
@@ -76,6 +84,10 @@ RUN_TESTS="${RUN_TESTS:-0}"
 
 OUTPUT_DIR="${OUTPUT_DIR:-/packages/focal/postgis}"
 WORK="${WORK_DIR:-/build}"
+if [ -n "${PG_DEBS_DIR:-}" ]; then
+  PG_DEBS_DIR="$(cd "${PG_DEBS_DIR}" && pwd)"
+  export PG_DEBS_DIR
+fi
 UPSTREAM_URL="${UPSTREAM_URL:-https://download.osgeo.org/postgis/source/postgis-${POSTGIS_VERSION}.tar.gz}"
 
 export DEBEMAIL="${DEBEMAIL:-packaging@citusdata.com}"
@@ -89,6 +101,9 @@ cd "${WORK}"
 
 echo "==> [1/7] Fetch frozen focal debian/ packaging (postgis ${PACKAGING_SRC_VERSION})"
 apt-get update
+if [ -n "${PG_DEBS_DIR:-}" ]; then
+  bash "${SCRIPT_DIR}/install_focal_pg_debs"
+fi
 # apt-get source validates against the archive's signed Release file.
 apt-get source "postgis=${PACKAGING_SRC_VERSION}"
 PKG_DIR="$(find "${WORK}" -maxdepth 1 -type d -name 'postgis-*+dfsg' | head -1)"
@@ -194,6 +209,21 @@ sed -i 's|for SUFFIX in .install .lintian-overrides -scripts.install -scripts.li
 sed -i 's|-postgis-\*-scripts/usr/share|-postgis-*/usr/share|g' debian/rules
 sed -i "s|-\$(MAJOR_VERSION).control|-${CONTROL_SUFFIX}.control|g" debian/rules
 
+if [ -n "${PG_DEBS_DIR:-}" ]; then
+  # Avoid the archive's PG17 metapackages replacing held custom libraries.
+  perl -0pi -e '
+    my @majors = split " ", $ENV{PG_VERSIONS};
+    my $dev = join(", ", "postgresql-common-dev",
+      map { "postgresql-server-dev-$_" } @majors);
+    my $servers = join(", ", map { "postgresql-$_" } @majors);
+    s/^([ \t]*)postgresql-server-dev-all,[ \t]*$/${1}${dev},/mg == 1
+      or die "ERROR: expected one postgresql-server-dev-all dependency in debian/control.in\n";
+    s/^([ \t]*)postgresql-all,[ \t]*$/${1}${servers},/mg == 1
+      or die "ERROR: expected one postgresql-all dependency in debian/control.in\n";
+  ' debian/control.in
+fi
+pg_buildext updatecontrol
+
 echo "    binary packages now declared:"
 grep '^Package:' debian/control.in | sed 's/^/      /'
 
@@ -212,7 +242,13 @@ fi
 
 echo "==> [7/7] Build binary packages (DEB_BUILD_OPTIONS='${BUILD_OPTIONS}')"
 export DEB_BUILD_OPTIONS="${BUILD_OPTIONS}"
+if [ -n "${PG_DEBS_DIR:-}" ]; then
+  bash "${SCRIPT_DIR}/install_focal_pg_debs" verify
+fi
 dpkg-buildpackage -b -uc -us
+if [ -n "${PG_DEBS_DIR:-}" ]; then
+  bash "${SCRIPT_DIR}/install_focal_pg_debs" verify
+fi
 
 echo "==> Collect artifacts into ${OUTPUT_DIR}"
 for v in ${PG_VERSIONS}; do
@@ -239,6 +275,14 @@ for v in ${PG_VERSIONS}; do
     exit 1
   fi
   echo "    PG${v} OK (${rt})"
+done
+
+printf 'POSTGIS_VERSION=%s\nTARGET_VERSION=%s\n' \
+  "${POSTGIS_VERSION}" "${TARGET_VERSION}" > "${OUTPUT_DIR}/postgis-source.env"
+for v in ${PG_VERSIONS}; do
+  pg_build_version="$(dpkg-query -W -f='${Version}' "postgresql-server-dev-${v}")"
+  printf 'PG%s_BUILD_VERSION=%s\n' "${v}" "${pg_build_version}" \
+    >> "${OUTPUT_DIR}/postgis-source.env"
 done
 
 echo "==> DONE. Packages:"

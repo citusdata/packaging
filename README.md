@@ -44,6 +44,25 @@ By default, `build_packages` builds on _all_ supported operating systems. Edit `
 
 Debian 11 (Bullseye) is no longer supported following the end of Debian LTS on August 31, 2026. Use Debian 12 (Bookworm) or Debian 13 (Trixie) instead.
 
+### Building PostGIS for custom focal PostgreSQL packages
+
+The **Build PostGIS (focal)** workflow accepts an optional `pg_run_id` input.
+Set it to a successful **Build PostgreSQL (focal)** run containing the
+`postgresql-all-focal` artifact, and select `pg_versions`
+(default `12 13 14 15 16`). PostGIS 3.6 does not support PG11.
+
+PG12 uses the archive; requested PG13-16 majors use matching custom server,
+client, and server-development packages from that artifact. Missing packages
+fail the build, and the custom packages are held and verified before and after
+compilation and during both clean-install and upgrade smoke tests. Custom builds
+replace the archived PostgreSQL metapackage dependencies with the requested
+majors, avoiding PG17 and conflicting library upgrades.
+
+Leave `pg_run_id` blank for the existing archive-based build. For local builds,
+mount the PostgreSQL artifact directory and set `PG_DEBS_DIR` to its path inside
+the builder. The output's `postgis-source.env` records the exact PostgreSQL
+development-package versions used to compile PostGIS.
+
 ### Updating Dockerfiles
 
 `update_dockerfiles` generates a new set of Dockerfiles. This repository has automated builds configured, so if you need to change the Docker images, run `update_dockerfiles`, commit the resulting Dockerfile changes, and push.

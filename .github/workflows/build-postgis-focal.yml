@@ -21,7 +21,7 @@ on:
         required: true
         default: "3.6.4"
       pg_versions:
-        description: "Space-separated PostgreSQL majors (PostGIS 3.6 supports 12+)"
+        description: "Space-separated PostgreSQL majors (supported: 12-16)"
         required: false
         default: "12 13 14 15 16"
       postgis_sha256:
@@ -32,12 +32,17 @@ on:
         description: "Run upstream regression suite (1=yes, much slower)"
         required: false
         default: "0"
+      pg_run_id:
+        description: "Optional successful build-pg-focal run ID supplying custom PG13-16 packages. PG12 always uses the archive."
+        required: false
+        default: ""
   push:
     branches:
       - postgis-focal
 
 permissions:
   contents: read
+  actions: read
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -58,6 +63,23 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v6
 
+      - name: Download custom PostgreSQL packages
+        if: ${{ inputs.pg_run_id != '' }}
+        uses: actions/download-artifact@v4
+        with:
+          name: postgresql-all-focal
+          path: pg-debs
+          run-id: ${{ inputs.pg_run_id }}
+          github-token: ${{ github.token }}
+
+      - name: Preserve custom PostgreSQL packages for smoke tests
+        if: ${{ inputs.pg_run_id != '' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: postgis-focal-pg-deb
+          path: pg-debs/*.deb
+          if-no-files-found: error
+
       - name: Login to Docker Hub
         uses: docker/login-action@v4
         with:
@@ -72,11 +94,14 @@ jobs:
       - name: Build PostGIS packages
         run: |
           mkdir -p packages
+          mkdir -p pg-debs
           docker run --rm \
             -e POSTGIS_VERSION="${POSTGIS_VERSION}" \
             -e PG_VERSIONS="${PG_VERSIONS}" \
             -e POSTGIS_SHA256="${POSTGIS_SHA256}" \
             -e RUN_TESTS="${RUN_TESTS}" \
+            -e PG_DEBS_DIR="${{ inputs.pg_run_id != '' && '/pg-debs' || '' }}" \
+            -v "${PWD}/pg-debs:/pg-debs:ro" \
             -v "${PWD}/packages:/packages" \
             focal-postgis-builder
           echo "Built packages:"
@@ -138,6 +163,7 @@ jobs:
             packages/focal/postgis/*.deb
             packages/focal/postgis/*.changes
             packages/focal/postgis/*.buildinfo
+            packages/focal/postgis/postgis-source.env
           if-no-files-found: error
 
   install-smoke-test:
@@ -150,6 +176,13 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v6
+
+      - name: Download custom PostgreSQL packages
+        if: ${{ inputs.pg_run_id != '' }}
+        uses: actions/download-artifact@v4
+        with:
+          name: postgis-focal-pg-deb
+          path: pg-debs
 
       - name: Download built packages
         uses: actions/download-artifact@v4
@@ -164,11 +197,15 @@ jobs:
         # PGDG's PostGIS 3.5.3 (the in-place upgrade path), then runs
         # CREATE EXTENSION on every major.
         run: |
+          mkdir -p pg-debs
           docker run --rm \
             -v "${PWD}/debs:/debs:ro" \
+            -v "${PWD}/pg-debs:/pg-debs:ro" \
+            -v "${PWD}/scripts/install_focal_pg_debs:/usr/local/bin/install_focal_pg_debs:ro" \
             -v "${PWD}/scripts/smoke_test_focal_postgis_debs:/usr/local/bin/smoke_test_focal_postgis_debs:ro" \
             -e DEBS_DIR=/debs \
             -e PG_VERSIONS="${PG_VERSIONS}" \
             -e EXPECTED_POSTGIS="${POSTGIS_VERSION}" \
+            -e PG_DEBS_DIR="${{ inputs.pg_run_id != '' && '/pg-debs' || '' }}" \
             ubuntu:20.04 \
             /usr/local/bin/smoke_test_focal_postgis_debs
