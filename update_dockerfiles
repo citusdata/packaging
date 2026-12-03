@@ -61,11 +61,7 @@ function update_rpm_dockerfile {
     mkdir -p "${target_subdir}"
 
     template="${templates_dir}"/Dockerfile-rpm.tmpl
-    pg19_sed_cmd=''
-    if [[ "${pgversion}" != '19' ]]; then
-        pg19_sed_cmd='/pgdg19-updates-testing/d;'
-    fi
-    sed "$sed_cmd; ${pg19_sed_cmd} s#%%rpm_url%%#${rpm_url}#g; s/%%pgshort%%/${pgshort}/g; s/%%pgversion%%/${pgversion}/g" \
+    sed "$sed_cmd; s#%%rpm_url%%#${rpm_url}#g; s/%%pgshort%%/${pgshort}/g; s/%%pgversion%%/${pgversion}/g" \
         "${template}" > "${target_subdir}/Dockerfile"
 
 
