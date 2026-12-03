@@ -12,6 +12,15 @@ on:
       - "**"
 
   workflow_dispatch:
+    inputs:
+      postgres_version:
+        description: PostgreSQL major to build and publish
+        type: choice
+        required: true
+        default: "15"
+        options:
+          - "15"
+          - all
 
 jobs:
   build_package:
@@ -53,18 +62,34 @@ jobs:
         run: docker system prune -af
 
       - name: Build packages
+        env:
+          PLATFORM: ${{ matrix.platform }}
+          POSTGRES_VERSION: ${{ inputs.postgres_version }}
         run: |
-          python -m  tools.packaging_automation.citus_package \
-          --gh_token "${GH_TOKEN}" \
-          --platform "${{ matrix.platform }}" \
-          --build_type "release" \
-          --secret_key "${PACKAGING_SECRET_KEY}" \
-          --passphrase "${PACKAGING_PASSPHRASE}" \
-          --output_dir "$(pwd)/packages/" \
-          --input_files_dir "$(pwd)" \
-          --output_validation
+          python - <<'PY'
+          import os
+          from tools.packaging_automation.citus_package import (
+              BuildType, InputOutputParameters, SigningCredentials, build_packages,
+          )
+
+          postgres_version = os.environ["POSTGRES_VERSION"]
+          if os.environ["GITHUB_EVENT_NAME"] == "workflow_dispatch" and postgres_version not in ("15", "all"):
+              raise ValueError("Select PostgreSQL 15 or all explicitly before publishing")
+          build_packages(
+              os.environ["GH_TOKEN"],
+              os.environ["PLATFORM"],
+              BuildType.release,
+              SigningCredentials(
+                  os.environ["PACKAGING_SECRET_KEY"], os.environ["PACKAGING_PASSPHRASE"]
+              ),
+              InputOutputParameters.build(os.getcwd(), f"{os.getcwd()}/packages/", True),
+              postgres_version=None if postgres_version in ("", "all") else postgres_version,
+          )
+          PY
 
       - name: Publish packages
+        # A matrix-only update must not republish existing versioned packages on push.
+        if: github.event_name == 'workflow_dispatch'
         run: |
           python -m  tools.packaging_automation.upload_to_package_cloud \
           --platform "${{ matrix.platform }}" \
