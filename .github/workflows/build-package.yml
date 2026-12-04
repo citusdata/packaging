@@ -1,105 +1,78 @@
-name: Build Package
+name: Withdraw exact72 Citus14.4.0 packages
 
-env:
-  MAIN_BRANCH: "redhat-hll"
-  PACKAGE_CLOUD_REPO_NAME: "citusdata/community"
-  PACKAGE_CLOUD_API_TOKEN: ${{ secrets.PACKAGE_CLOUD_API_TOKEN }}
-  PACKAGING_SECRET_KEY: ${{ secrets.PACKAGING_SECRET_KEY }}
-  PACKAGING_PASSPHRASE: ${{ secrets.PACKAGING_PASSPHRASE }}
 on:
-  push:
-    branches:
-      - "**"
-
   workflow_dispatch:
     inputs:
-      postgres_version:
-        description: PostgreSQL major to build and publish
-        type: choice
+      expected_commit_sha:
+        description: Exact reviewed topic commit
         required: true
-        default: "15"
-        options:
-          - "15"
-          - all
+        type: string
+      expected_manifest_sha256:
+        description: Immutable exact72 allowlist SHA256
+        required: true
+        type: string
+      confirmation:
+        description: DELETE-EXACT72-CITUS14.4.0
+        required: true
+        type: string
+
+permissions:
+  actions: read
+
+concurrency:
+  group: citus14-exact72-withdrawal
+  cancel-in-progress: false
 
 jobs:
-  build_package:
-    name: Build package
+  withdraw:
+    if: github.repository == 'citusdata/packaging' && github.ref == 'refs/heads/ihalatci-citus14-package-withdrawal' && github.run_attempt == 1
     runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        platform:
-          - el/8
-          - el/9
-          - ol/8
-          - ol/9
+    timeout-minutes: 60
+    env:
+      EXPECTED_COMMIT_SHA: ${{ inputs.expected_commit_sha }}
+      EXPECTED_MANIFEST_SHA256: ${{ inputs.expected_manifest_sha256 }}
+      CONFIRMATION: ${{ inputs.confirmation }}
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - uses: actions/create-github-app-token@v3
-        id: app-token
-        with:
-          app-id: ${{ vars.GH_APP_ID }}
-          private-key: ${{ secrets.GH_APP_KEY }}
-          owner: citusdata
-      - name: Export app token to environment
+      - name: Materialize reviewed inline client and immutable public allowlist
+        shell: bash
         run: |
-          echo "GH_TOKEN=${{ steps.app-token.outputs.token }}" >> $GITHUB_ENV
-          echo "GITHUB_TOKEN=${{ steps.app-token.outputs.token }}" >> $GITHUB_ENV
-
-      - name: Clone tools branch
-        run: git clone -b v0.8.36 --depth=1  https://github.com/citusdata/tools.git tools
-
-      - name: Install package dependencies
-        run: sudo apt-get update && sudo apt-get install libcurl4-openssl-dev libssl-dev python3-testresources
-
-      - name: Set up Python
-        uses: actions/setup-python@v6
-        with:
-          python-version: "3.12"
-
-      - name: Install python requirements
-        run: python -m pip install -r tools/packaging_automation/requirements.txt
-
-      - name: Cleanup Docker
-        run: docker system prune -af
-
-      - name: Build packages
-        env:
-          PLATFORM: ${{ matrix.platform }}
-          POSTGRES_VERSION: ${{ inputs.postgres_version }}
-        run: |
-          python - <<'PY'
-          import os
-          from tools.packaging_automation.citus_package import (
-              BuildType, InputOutputParameters, SigningCredentials, build_packages,
-          )
-
-          postgres_version = os.environ["POSTGRES_VERSION"]
-          if os.environ["GITHUB_EVENT_NAME"] == "workflow_dispatch" and postgres_version not in ("15", "all"):
-              raise ValueError("Select PostgreSQL 15 or all explicitly before publishing")
-          build_packages(
-              os.environ["GH_TOKEN"],
-              os.environ["PLATFORM"],
-              BuildType.release,
-              SigningCredentials(
-                  os.environ["PACKAGING_SECRET_KEY"], os.environ["PACKAGING_PASSPHRASE"]
-              ),
-              InputOutputParameters.build(os.getcwd(), f"{os.getcwd()}/packages/", True),
-              postgres_version=None if postgres_version in ("", "all") else postgres_version,
-          )
+          export WITHDRAWAL_ROOT="$RUNNER_TEMP/citus14-exact72-withdrawal"
+          echo "WITHDRAWAL_ROOT=$WITHDRAWAL_ROOT" >> "$GITHUB_ENV"
+          python3 - <<'PY'
+          import base64, gzip, os
+          from pathlib import Path
+          root = Path(os.environ['WITHDRAWAL_ROOT'])
+          root.mkdir(exist_ok=False)
+          (root / 'allowlist.json').write_bytes(gzip.decompress(base64.b64decode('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')))
+          (root / 'client.py').write_text('import base64\nimport datetime\nimport gzip\nimport hashlib\nimport json\nimport os\nfrom pathlib import Path\nimport re\nimport sys\nimport urllib.error\nimport urllib.parse\nimport urllib.request\nimport xml.etree.ElementTree as ET\n\n\nMANIFEST_SHA = "dd050c68cc58d68078907fe0fd1e726b110d20d3873e26be1ac119b63203efae"\nBRANCH = "refs/heads/ihalatci-citus14-package-withdrawal"\nPREFIX = "/api/v1/repos/citusdata/community/"\nREPOSITORY = "citusdata/packaging"\n\n\nclass StopWithdrawal(Exception):\n    pass\n\n\ndef require(condition, message):\n    if not condition:\n        raise StopWithdrawal(message)\n\n\ndef stamp():\n    return datetime.datetime.now(datetime.timezone.utc).isoformat()\n\n\ndef write_json(path, data):\n    with path.open("w") as stream:\n        json.dump(data, stream, indent=2, sort_keys=True)\n        stream.write("\\n")\n        stream.flush()\n        os.fsync(stream.fileno())\n\n\ndef journal(directory, event, **fields):\n    record = {"at": stamp(), "event": event, **fields}\n    encoded = json.dumps(record, sort_keys=True)\n    with (directory / "journal.jsonl").open("a") as stream:\n        stream.write(encoded + "\\n")\n        stream.flush()\n        os.fsync(stream.fileno())\n    print(encoded, flush=True)\n\n\ndef runtime_guard(env):\n    require(env.get("GITHUB_REPOSITORY") == REPOSITORY, "Wrong repository")\n    require(env.get("GITHUB_REF") == BRANCH, "Wrong branch")\n    require(env.get("GITHUB_EVENT_NAME") == "workflow_dispatch", "Wrong event")\n    require(env.get("GITHUB_RUN_ATTEMPT") == "1", "Reruns are forbidden")\n    expected = env.get("EXPECTED_COMMIT_SHA", "")\n    require(re.fullmatch(r"[a-f0-9]{40}", expected) is not None, "Invalid expected head")\n    require(env.get("GITHUB_SHA") == expected, "Wrong head")\n    require(env.get("EXPECTED_MANIFEST_SHA256") == MANIFEST_SHA, "Wrong manifest input")\n    require(env.get("CONFIRMATION") == "DELETE-EXACT72-CITUS14.4.0", "Missing confirmation")\n\n\ndef load_manifest(path):\n    raw = path.read_bytes()\n    require(hashlib.sha256(raw).hexdigest() == MANIFEST_SHA, "Immutable manifest changed")\n    document = json.loads(raw)\n    entries = document["entries"]\n    require(document["repository"] == "citusdata/community", "Wrong service repository")\n    require(document["count"] == len(entries) == 72, "Wrong manifest count")\n    require(len({item["target"] for item in entries}) == 14, "Wrong manifest targets")\n    keys = [identity(item) for item in entries]\n    require(len(set(keys)) == 72, "Duplicate allowlist identity")\n    return entries\n\n\ndef identity(item):\n    return (item["distribution"] + "/" + item["distribution_version"],\n            item["name"], item["architecture"], item["filename"])\n\n\ndef pc_url(path, query=False):\n    require(isinstance(path, str), "API URL is not a string")\n    url = urllib.parse.urljoin("https://packagecloud.io", path)\n    parsed = urllib.parse.urlsplit(url)\n    require(parsed.scheme == "https" and parsed.netloc == "packagecloud.io",\n            "Foreign or unsafe Packagecloud URL")\n    require(parsed.path.startswith(PREFIX), "URL outside approved repository")\n    require(not parsed.fragment and (query or not parsed.query), "Unexpected URL suffix")\n    require("%" not in parsed.path and ".." not in parsed.path.split("/"),\n            "Encoded or traversing API path")\n    return url\n\n\nclass NoRedirect(urllib.request.HTTPRedirectHandler):\n    def redirect_request(self, request, fp, code, message, headers, new_url):\n        raise StopWithdrawal("HTTP redirect refused")\n\n\nclass Client:\n    def __init__(self, token, github_token):\n        require(bool(token) and bool(github_token), "Required credential is unavailable")\n        self.pc_auth = "Basic " + base64.b64encode((token + ":").encode()).decode()\n        self.github_auth = "Bearer " + github_token\n        self.opener = urllib.request.build_opener(NoRedirect())\n\n    def request(self, method, url, github=False):\n        parsed = urllib.parse.urlsplit(url)\n        if github:\n            require(method == "GET" and parsed.scheme == "https"\n                    and parsed.netloc == "api.github.com"\n                    and parsed.path == "/repos/citusdata/packaging/actions/runs",\n                    "Unapproved GitHub request")\n        else:\n            pc_url(url, query=method == "GET")\n            require(method in ("GET", "DELETE"), "Unapproved Packagecloud request")\n        request = urllib.request.Request(url, method=method, headers={\n            "Authorization": self.github_auth if github else self.pc_auth,\n            "User-Agent": "citus14-exact72-withdrawal",\n            "Accept": "application/vnd.github+json" if github else "application/json",\n            "Cache-Control": "no-cache",\n        })\n        try:\n            with self.opener.open(request, timeout=90) as response:\n                status, headers, content = response.status, dict(response.headers), response.read()\n        except urllib.error.HTTPError as error:\n            status, headers, content = error.code, dict(error.headers), b""\n            error.close()\n        except (urllib.error.URLError, TimeoutError, OSError):\n            raise StopWithdrawal("Uncertain HTTP outcome; no retry permitted") from None\n        if status == 404:\n            return status, headers, None\n        require(status == 200, "Unexpected HTTP status " + str(status) + "; no retry")\n        try:\n            return status, headers, json.loads(content)\n        except (ValueError, UnicodeError):\n            raise StopWithdrawal("Unexpected API response format; no retry") from None\n\n\ndef no_competing_runs(client, run_id):\n    for status in ("in_progress", "queued", "waiting", "pending", "requested"):\n        url = ("https://api.github.com/repos/citusdata/packaging/actions/runs"\n               "?per_page=100&status=" + status)\n        code, _, data = client.request("GET", url, github=True)\n        require(code == 200 and isinstance(data, dict), "Cannot inspect competing runs")\n        runs = data.get("workflow_runs")\n        require(isinstance(runs, list), "Invalid competing-run response")\n        require(data.get("total_count") == len(runs), "Competing-run page incomplete")\n        require(all(str(item["id"]) == str(run_id) for item in runs),\n                "Another active packaging workflow could compete")\n\n\ndef is_scoped(record):\n    name = record.get("name")\n    filename = record.get("filename")\n    require(isinstance(name, str) and isinstance(filename, str),\n            "Invalid package-list identity")\n    return "citus" in name.lower() and (\n        "14.4.0" in filename or str(record.get("version", "")).startswith("14.4.0")\n    )\n\n\ndef list_scoped(client):\n    found = []\n    seen_pages = set()\n    url = "https://packagecloud.io" + PREFIX + "packages.json?per_page=100&page=1"\n    total_seen = 0\n    expected_total = None\n    for page in range(1, 5001):\n        status, headers, records = client.request("GET", url)\n        require(status == 200 and isinstance(records, list), "Invalid packages page")\n        require(len(records) <= 100, "Unexpected package-page size")\n        page_hash = hashlib.sha256(json.dumps(records, sort_keys=True).encode()).hexdigest()\n        require(not records or page_hash not in seen_pages, "Repeated package page")\n        seen_pages.add(page_hash)\n        normalized = {key.lower(): value for key, value in headers.items()}\n        total = normalized.get("total")\n        if total is not None:\n            require(str(total).isdigit(), "Invalid pagination total")\n            if expected_total is None:\n                expected_total = int(total)\n            require(expected_total == int(total), "Package catalog changed during pagination")\n        total_seen += len(records)\n        found.extend(record for record in records if is_scoped(record))\n        require(len(found) <= 72, "More than72 Citus14.4.0 catalog records")\n        link = normalized.get("link", "")\n        next_links = re.findall(r\'<([^>]+)>;\\s*rel="?next"?\', link)\n        require(len(next_links) <= 1, "Ambiguous pagination")\n        if next_links:\n            require(bool(records), "Empty page has next link")\n            url = pc_url(next_links[0], query=True)\n            require(urllib.parse.urlsplit(url).path == PREFIX + "packages.json",\n                    "Unexpected pagination endpoint")\n            continue\n        if not records or expected_total == total_seen:\n            require(expected_total is None or expected_total == total_seen,\n                    "Incomplete package catalog")\n            break\n        require(expected_total is None or total_seen < expected_total,\n                "Package pagination exceeds total")\n        url = ("https://packagecloud.io" + PREFIX\n               + "packages.json?per_page=100&page=" + str(page + 1))\n    else:\n        raise StopWithdrawal("Package pagination bound exceeded")\n    require(len(found) == 72, "Catalog does not contain exactly72 scoped records")\n    return found\n\n\ndef validate_record(record, entry):\n    require(isinstance(record, dict), "PackageDetails is not an object")\n    expected = {\n        "name": entry["name"],\n        "distro_version": entry["distribution"] + "/" + entry["distribution_version"],\n        "architecture": entry["architecture"],\n        "filename": entry["filename"],\n        "repository": "community",\n        "version": entry["package_version"],\n        "release": entry["release"],\n        "sha256sum": entry["sha256"],\n    }\n    for key, value in expected.items():\n        require(record.get(key) == value, "PackageDetails mismatch: " + key)\n    require(record.get("epoch") in (None, 0), "Unexpected package epoch")\n    destroy_path = (PREFIX + entry["distribution"] + "/"\n                    + entry["distribution_version"] + "/" + entry["filename"])\n    require(pc_url(record.get("destroy_url")) == pc_url(destroy_path), "Wrong destroy identity")\n    version_path = entry["package_version"] + "/" + entry["release"]\n    if entry["type"] == "deb":\n        version_path = entry["version"]\n    self_path = (PREFIX + "package/" + entry["type"] + "/"\n                 + entry["distribution"] + "/" + entry["distribution_version"] + "/"\n                 + entry["name"] + "/" + entry["architecture"] + "/" + version_path + ".json")\n    require(pc_url(record.get("self_url")) == pc_url(self_path), "Wrong package self identity")\n    return {\n        **expected,\n        "self_url": pc_url(record["self_url"]),\n        "destroy_url": pc_url(record["destroy_url"]),\n        **({"id": record["id"]} if "id" in record else {}),\n    }\n\n\ndef preflight(client, entries, run_id):\n    no_competing_runs(client, run_id)\n    expected = {identity(entry): entry for entry in entries}\n    records = list_scoped(client)\n    result = []\n    seen = set()\n    for record in records:\n        key = (record.get("distro_version"), record.get("name"),\n               record.get("architecture"), record.get("filename"))\n        require(key in expected and key not in seen, "Unexpected or duplicate catalog identity")\n        seen.add(key)\n        status, _, details = client.request("GET", pc_url(record.get("self_url")))\n        require(status == 200, "Package disappeared before preflight")\n        validated = validate_record(details, expected[key])\n        require(pc_url(record.get("destroy_url")) == validated["destroy_url"],\n                "List/detail destroy identity mismatch")\n        result.append({"entry": expected[key], "record": validated})\n    require(seen == set(expected), "Authenticated allowlist coverage incomplete")\n    return sorted(result, key=lambda item: identity(item["entry"]))\n\n\nclass PublicNoRedirect(urllib.request.HTTPRedirectHandler):\n    def redirect_request(self, request, fp, code, message, headers, new_url):\n        raise StopWithdrawal("Canonical index redirected unexpectedly")\n\n\ndef public_fetch(url):\n    parsed = urllib.parse.urlsplit(url)\n    require(parsed.scheme == "https" and parsed.netloc == "repos.citusdata.com"\n            and parsed.path.startswith("/community/"), "Unapproved canonical index URL")\n    request = urllib.request.Request(url + "?withdrawal_check=" + stamp(), headers={\n        "Cache-Control": "no-cache", "User-Agent": "citus14-exact72-index-check",\n    })\n    try:\n        with urllib.request.build_opener(PublicNoRedirect()).open(request, timeout=90) as response:\n            return response.read()\n    except (urllib.error.URLError, TimeoutError, OSError):\n        raise StopWithdrawal("Canonical index check failed") from None\n\n\ndef index_preflight(entries):\n    results = []\n    for target in sorted({entry["target"] for entry in entries}):\n        distro, suite, arch = target.split("/")\n        wanted = [entry for entry in entries if entry["target"] == target]\n        found = []\n        if distro in ("el", "ol"):\n            base = f"https://repos.citusdata.com/community/{distro}/{suite}/{arch}/"\n            ns = {"m": "http://linux.duke.edu/metadata/repo",\n                  "p": "http://linux.duke.edu/metadata/common"}\n            repomd = ET.fromstring(public_fetch(base + "repodata/repomd.xml"))\n            primary = next(item for item in repomd.findall("m:data", ns)\n                           if item.attrib["type"] == "primary")\n            compressed = public_fetch(urllib.parse.urljoin(\n                base, primary.find("m:location", ns).attrib["href"]))\n            checksum = primary.find("m:checksum[@type=\'sha256\']", ns)\n            require(checksum is not None\n                    and hashlib.sha256(compressed).hexdigest() == checksum.text,\n                    "Canonical primary SHA256 mismatch")\n            for package in ET.fromstring(gzip.decompress(compressed)).findall("p:package", ns):\n                name = package.findtext("p:name", namespaces=ns)\n                version = package.find("p:version", ns).attrib\n                if name.startswith("citus") and version["ver"] == "14.4.0.citus":\n                    hash_node = package.find("p:checksum", ns)\n                    found.append((name, version["ver"] + "-" + version["rel"],\n                                  package.findtext("p:arch", namespaces=ns),\n                                  urllib.parse.urljoin(base, package.find("p:location", ns).attrib["href"]),\n                                  hash_node.attrib["type"], hash_node.text))\n        else:\n            base = f"https://repos.citusdata.com/community/{distro}/"\n            content = gzip.decompress(public_fetch(\n                base + f"dists/{suite}/main/binary-{arch}/Packages.gz")).decode()\n            for paragraph in content.split("\\n\\n"):\n                fields = dict(line.split(": ", 1) for line in paragraph.splitlines()\n                              if line and not line[0].isspace() and ": " in line)\n                if ("citus" in fields.get("Package", "")\n                        and fields.get("Version") == "14.4.0.citus-1"):\n                    found.append((fields["Package"], fields["Version"], fields["Architecture"],\n                                  urllib.parse.urljoin(base, fields["Filename"]),\n                                  "sha256", fields["SHA256"]))\n        expected = [(entry["name"], entry["version"], entry["architecture"],\n                     entry["canonical_binary_url"], entry["indexed_checksum_type"],\n                     entry["indexed_checksum"]) for entry in wanted]\n        require(sorted(found) == sorted(expected), "Canonical index identity/hash/count mismatch")\n        results.append({"target": target, "count": len(found), "checked_at": stamp()})\n    return results\n\n\ndef delete_exact(client, approved, entries, run_id, directory):\n    require(len(approved) == len(entries) == 72, "Invalid saved preflight count")\n    require([item["entry"] for item in approved] == sorted(entries, key=identity),\n            "Saved preflight differs from immutable allowlist")\n    require(not (directory / "journal.jsonl").exists(), "Prior deletion journal exists; no resume")\n    complete = 0\n    for sequence, item in enumerate(approved, start=1):\n        entry = item["entry"]\n        record = validate_record(item["record"], entry)\n        no_competing_runs(client, run_id)\n        status, _, current = client.request("GET", record["self_url"])\n        require(status == 200, "Pre-delete package missing; stop without DELETE")\n        require(validate_record(current, entry) == record, "Package identity changed after preflight")\n        journal(directory, "intent", sequence=sequence, identity=record)\n        try:\n            status, _, result = client.request("DELETE", record["destroy_url"])\n        except StopWithdrawal:\n            journal(directory, "uncertain", sequence=sequence,\n                    destroy_url=record["destroy_url"], retry_permitted=False)\n            raise\n        journal(directory, "response", sequence=sequence, status=status,\n                empty_response=result == {}, destroy_url=record["destroy_url"])\n        require(status == 200 and result == {}, "Unexpected DELETE response; no retry")\n        status, _, _ = client.request("GET", record["self_url"])\n        require(status == 404, "Deleted identity still present; stop without retry")\n        complete += 1\n        journal(directory, "absence_verified", sequence=sequence, self_url=record["self_url"])\n        write_json(directory / "summary.json", {\n            "state": "partial" if complete != 72 else "all72-authoritative-absence-verified",\n            "deleted_and_absent": complete, "attempted": sequence,\n            "index_convergence": "Independent14-target public index verification still required",\n        })\n\n\ndef main():\n    runtime_guard(os.environ)\n    mode = sys.argv[1]\n    require(mode in ("preflight", "delete"), "Invalid execution mode")\n    root = Path(os.environ["WITHDRAWAL_ROOT"])\n    preflight_dir = root / "preflight"\n    receipts_dir = root / "receipts"\n    preflight_dir.mkdir(exist_ok=True)\n    receipts_dir.mkdir(exist_ok=True)\n    entries = load_manifest(root / "allowlist.json")\n    client = Client(os.environ.get("PACKAGE_CLOUD_API_TOKEN"), os.environ.get("GH_READ_TOKEN"))\n    run_id = os.environ["GITHUB_RUN_ID"]\n    if mode == "preflight":\n        approved = preflight(client, entries, run_id)\n        indexes = index_preflight(entries)\n        no_competing_runs(client, run_id)\n        write_json(preflight_dir / "authoritative72.json", approved)\n        (preflight_dir / "allowlist.json").write_bytes((root / "allowlist.json").read_bytes())\n        write_json(preflight_dir / "checks.json", {\n            "checked_at": stamp(), "manifest_sha256": MANIFEST_SHA,\n            "head": os.environ["GITHUB_SHA"], "run_id": run_id,\n            "attempt": 1, "count": len(approved), "canonical_indexes": indexes,\n            "deletions": 0,\n        })\n        digest = hashlib.sha256((preflight_dir / "authoritative72.json").read_bytes()).hexdigest()\n        (root / "preflight.sha256").write_text(digest)\n        print("Authenticated exact72 preflight passed; no deletes yet.", flush=True)\n    else:\n        require(os.environ.get("PREFLIGHT_ARTIFACT_ID", "").isdigit(),\n                "Preflight artifact was not uploaded")\n        raw = (preflight_dir / "authoritative72.json").read_bytes()\n        require(hashlib.sha256(raw).hexdigest() == (root / "preflight.sha256").read_text(),\n                "Saved authoritative preflight changed")\n        approved = json.loads(raw)\n        delete_exact(client, approved, entries, run_id, receipts_dir)\n\n\nif __name__ == "__main__":\n    try:\n        main()\n    except StopWithdrawal as error:\n        print("::error::Withdrawal stopped: " + str(error), flush=True)\n        sys.exit(1)\n    except Exception:\n        print("::error::Unexpected withdrawal failure; inspect receipts before further action.",\n              flush=True)\n        sys.exit(1)\n')
           PY
+      - name: Authenticated exact72 preflight without deletion
+        env:
+          PACKAGE_CLOUD_API_TOKEN: ${{ secrets.PACKAGE_CLOUD_API_TOKEN }}
+          GH_READ_TOKEN: ${{ github.token }}
+        run: python3 "$WITHDRAWAL_ROOT/client.py" preflight
 
-      - name: Publish packages
-        # A matrix-only update must not republish existing versioned packages on push.
-        if: github.event_name == 'workflow_dispatch'
-        run: |
-          python -m  tools.packaging_automation.upload_to_package_cloud \
-          --platform "${{ matrix.platform }}" \
-          --package_cloud_api_token "${PACKAGE_CLOUD_API_TOKEN}" \
-          --repository_name "${PACKAGE_CLOUD_REPO_NAME}" \
-          --output_file_path "$(pwd)/packages" \
-          --current_branch "${GITHUB_REF##*/}" \
-          --main_branch "${MAIN_BRANCH}"
+      - name: Preserve public authoritative preflight before any DELETE
+        id: preflight
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: citus14-withdrawal-preflight
+          path: ${{ runner.temp }}/citus14-exact72-withdrawal/preflight/
+          if-no-files-found: error
+          retention-days: 1
+
+      - name: Delete only exact72 authenticated identities once
+        env:
+          PACKAGE_CLOUD_API_TOKEN: ${{ secrets.PACKAGE_CLOUD_API_TOKEN }}
+          GH_READ_TOKEN: ${{ github.token }}
+          PREFLIGHT_ARTIFACT_ID: ${{ steps.preflight.outputs.artifact-id }}
+        run: python3 "$WITHDRAWAL_ROOT/client.py" delete
+
+      - name: Preserve public partial or complete receipts
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: citus14-withdrawal-receipts
+          path: ${{ runner.temp }}/citus14-exact72-withdrawal/receipts/
+          if-no-files-found: warn
+          retention-days: 1
