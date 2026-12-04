@@ -14,8 +14,17 @@ override_dh_auto_clean:
 override_dh_auto_test:
 	# nothing to do here, see debian/tests/* instead
 
+# Resolute's PostgreSQL headers can select C23 keywords before Citus forces gnu99.
 override_dh_auto_configure:
-	+pg_buildext configure build-%v --with-extra-version="$${CONF_EXTRA_VERSION:-}" --with-security-flags
+	+set -e; \
+	if [ "$$(. /etc/os-release && printf '%s' "$$VERSION_CODENAME")" = resolute ]; then \
+		$${CC:-gcc} --version; \
+		dpkg-query -W postgresql-server-dev-17 postgresql-server-dev-18 postgresql-server-dev-19; \
+		printf 'void f(void) { __typeof_unqual__(0) value = 0; (void) value; }\n' | \
+			$${CC:-gcc} -std=gnu99 -Werror -x c -fsyntax-only -; \
+		export CPPFLAGS="$${CPPFLAGS:-} -Dtypeof_unqual=__typeof_unqual__"; \
+	fi; \
+	pg_buildext configure build-%v --with-extra-version="$${CONF_EXTRA_VERSION:-}" --with-security-flags
 
 override_dh_auto_install:
 	+pg_buildext install build-%v postgresql-%v-citus
