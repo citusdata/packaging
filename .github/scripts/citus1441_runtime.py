@@ -330,9 +330,9 @@ def host(args):
                 "--entrypoint", "python3.8", image, "/probe.py", "--inside",
                 "--suite", args.suite, "--arch", args.arch, "--pg", str(args.pg)
             ], check=True, stdout=log, stderr=subprocess.STDOUT)
-        report["status"] = "passed"
+        report["status"] = "runtime-passed-cleanup-pending"
     finally:
-        if report["status"] != "passed":
+        if report["status"] != "runtime-passed-cleanup-pending":
             report["status"] = "failed"
         (root / "scope.json").write_text(json.dumps(report, indent=2) + "\n")
         for kind, name, command in (
@@ -350,6 +350,9 @@ def host(args):
                 require("No such" in inspected.stderr, "Uncertain task-resource cleanup: " + inspected.stderr)
                 print("No confirmed task-owned {} to clean: {}".format(kind, inspected.stderr),
                       file=sys.stderr, flush=True)
+        if report["status"] == "runtime-passed-cleanup-pending":
+            report["status"] = "passed"
+        (root / "scope.json").write_text(json.dumps(report, indent=2) + "\n")
 
 
 def inside(args):
