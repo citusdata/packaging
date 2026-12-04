@@ -1,105 +1,127 @@
-name: Build Package
+name: Export RPM signer public key
 
-env:
-  MAIN_BRANCH: "redhat-hll"
-  PACKAGE_CLOUD_REPO_NAME: "citusdata/community"
-  PACKAGE_CLOUD_API_TOKEN: ${{ secrets.PACKAGE_CLOUD_API_TOKEN }}
-  PACKAGING_SECRET_KEY: ${{ secrets.PACKAGING_SECRET_KEY }}
-  PACKAGING_PASSPHRASE: ${{ secrets.PACKAGING_PASSPHRASE }}
 on:
-  push:
-    branches:
-      - "**"
-
   workflow_dispatch:
     inputs:
-      postgres_version:
-        description: PostgreSQL major to build and publish
-        type: choice
+      expected_commit_sha:
+        description: Full reviewed export-workflow commit SHA
+        type: string
         required: true
-        default: "15"
-        options:
-          - "15"
-          - all
+
+permissions: {}
 
 jobs:
-  build_package:
-    name: Build package
-    runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        platform:
-          - el/8
-          - el/9
-          - ol/8
-          - ol/9
+  export_public_key:
+    if: >-
+      github.event_name == 'workflow_dispatch' &&
+      github.repository == 'citusdata/packaging' &&
+      github.ref == 'refs/heads/ihalatci-rpm-public-key-export' &&
+      github.sha == inputs.expected_commit_sha
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - uses: actions/create-github-app-token@v3
-        id: app-token
-        with:
-          app-id: ${{ vars.GH_APP_ID }}
-          private-key: ${{ secrets.GH_APP_KEY }}
-          owner: citusdata
-      - name: Export app token to environment
-        run: |
-          echo "GH_TOKEN=${{ steps.app-token.outputs.token }}" >> $GITHUB_ENV
-          echo "GITHUB_TOKEN=${{ steps.app-token.outputs.token }}" >> $GITHUB_ENV
-
-      - name: Clone tools branch
-        run: git clone -b v0.8.36 --depth=1  https://github.com/citusdata/tools.git tools
-
-      - name: Install package dependencies
-        run: sudo apt-get update && sudo apt-get install libcurl4-openssl-dev libssl-dev python3-testresources
-
-      - name: Set up Python
-        uses: actions/setup-python@v6
-        with:
-          python-version: "3.12"
-
-      - name: Install python requirements
-        run: python -m pip install -r tools/packaging_automation/requirements.txt
-
-      - name: Cleanup Docker
-        run: docker system prune -af
-
-      - name: Build packages
+      - name: Project only the matching public certificate
+        shell: bash
         env:
-          PLATFORM: ${{ matrix.platform }}
-          POSTGRES_VERSION: ${{ inputs.postgres_version }}
+          PACKAGING_SECRET_KEY: ${{ secrets.PACKAGING_SECRET_KEY }}
         run: |
-          python - <<'PY'
+          python3 - <<'PY'
+          import base64
+          import hashlib
+          import json
           import os
-          from tools.packaging_automation.citus_package import (
-              BuildType, InputOutputParameters, SigningCredentials, build_packages,
-          )
+          from pathlib import Path
+          import subprocess
+          import tempfile
 
-          postgres_version = os.environ["POSTGRES_VERSION"]
-          if os.environ["GITHUB_EVENT_NAME"] == "workflow_dispatch" and postgres_version not in ("15", "all"):
-              raise ValueError("Select PostgreSQL 15 or all explicitly before publishing")
-          build_packages(
-              os.environ["GH_TOKEN"],
-              os.environ["PLATFORM"],
-              BuildType.release,
-              SigningCredentials(
-                  os.environ["PACKAGING_SECRET_KEY"], os.environ["PACKAGING_PASSPHRASE"]
-              ),
-              InputOutputParameters.build(os.getcwd(), f"{os.getcwd()}/packages/", True),
-              postgres_version=None if postgres_version in ("", "all") else postgres_version,
-          )
+          expected_id = "DEB7ED8ABE79AD6A"
+          encoded = os.environ.pop("PACKAGING_SECRET_KEY")
+          secret_data = base64.b64decode("".join(encoded.split()), validate=True)
+          del encoded
+          runner_temp = Path(os.environ["RUNNER_TEMP"])
+          output = runner_temp / "rpm-public-export-artifacts"
+
+          with tempfile.TemporaryDirectory(prefix="rpm-public-export-", dir=runner_temp) as home:
+              os.chmod(home, 0o700)
+              child_env = dict(os.environ, GNUPGHOME=home)
+
+              def run(command, data=None):
+                  return subprocess.run(
+                      command, input=data, env=child_env, check=True,
+                      stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                  ).stdout
+
+              gpg = [
+                  "gpg", "--no-options", "--homedir", home, "--batch",
+                  "--no-tty", "--no-autostart",
+              ]
+              if secret_data.lstrip().startswith(b"-----BEGIN PGP "):
+                  secret_data = run(gpg + ["--dearmor"], secret_data)
+              elif not secret_data or not secret_data[0] & 0x80:
+                  raise ValueError("Unsupported OpenPGP input format")
+
+              projected = run(
+                  ["gpgsplit", "--secret-to-public", "--no-split"], secret_data,
+              )
+              del secret_data
+              run(gpg + ["--import"], projected)
+              del projected
+              listing = run(gpg + [
+                  "--with-colons", "--with-fingerprint",
+                  "--with-subkey-fingerprint", "--list-keys",
+              ]).decode("utf-8")
+              matches = []
+              primary = None
+              pending = None
+              for line in listing.splitlines():
+                  fields = line.split(":")
+                  if fields[0] in ("pub", "sub"):
+                      pending = fields
+                      if fields[0] == "pub":
+                          primary = None
+                  elif fields[0] == "fpr" and pending is not None:
+                      fingerprint = fields[9]
+                      if pending[0] == "pub":
+                          primary = fingerprint
+                      if (
+                          pending[4] == expected_id
+                          and fingerprint.endswith(expected_id)
+                          and "s" in pending[11]
+                      ):
+                          matches.append((primary, fingerprint))
+                      pending = None
+              if len(matches) != 1 or matches[0][0] is None:
+                  raise ValueError("Expected exactly one matching public signing key")
+
+              primary_fingerprint, signing_fingerprint = matches[0]
+              certificate = run(gpg + ["--armor", "--export", primary_fingerprint])
+              if not certificate.startswith(b"-----BEGIN PGP PUBLIC KEY BLOCK-----"):
+                  raise ValueError("Public certificate export failed")
+              manifest = {
+                  "expected_signature_key_id": expected_id,
+                  "primary_fingerprint": primary_fingerprint,
+                  "signing_fingerprint": signing_fingerprint,
+                  "public_certificate_sha256": hashlib.sha256(certificate).hexdigest(),
+                  "repository": os.environ["GITHUB_REPOSITORY"],
+                  "workflow_commit_sha": os.environ["GITHUB_SHA"],
+                  "workflow_run_id": os.environ["GITHUB_RUN_ID"],
+              }
+              output.mkdir(mode=0o700)
+              (output / "rpm-signer-public.asc").write_bytes(certificate)
+              (output / "fingerprints.json").write_text(
+                  json.dumps(manifest, indent=2) + "\n", encoding="utf-8",
+              )
+          print("Exported the matching public certificate; temporary key store removed.")
           PY
 
-      - name: Publish packages
-        # A matrix-only update must not republish existing versioned packages on push.
-        if: github.event_name == 'workflow_dispatch'
-        run: |
-          python -m  tools.packaging_automation.upload_to_package_cloud \
-          --platform "${{ matrix.platform }}" \
-          --package_cloud_api_token "${PACKAGE_CLOUD_API_TOKEN}" \
-          --repository_name "${PACKAGE_CLOUD_REPO_NAME}" \
-          --output_file_path "$(pwd)/packages" \
-          --current_branch "${GITHUB_REF##*/}" \
-          --main_branch "${MAIN_BRANCH}"
+      - name: Upload only the public certificate and fingerprints
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: rpm-signer-public-DEB7ED8ABE79AD6A
+          path: |
+            ${{ runner.temp }}/rpm-public-export-artifacts/rpm-signer-public.asc
+            ${{ runner.temp }}/rpm-public-export-artifacts/fingerprints.json
+          archive: true
+          include-hidden-files: false
+          if-no-files-found: error
+          retention-days: 1
