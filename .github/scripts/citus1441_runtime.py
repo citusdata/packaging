@@ -347,6 +347,7 @@ def host(args):
                 require(inspected.stdout.strip() == token, "Cleanup ownership mismatch")
                 run(command)
             else:
+                require("No such" in inspected.stderr, "Uncertain task-resource cleanup: " + inspected.stderr)
                 print("No confirmed task-owned {} to clean: {}".format(kind, inspected.stderr),
                       file=sys.stderr, flush=True)
 
@@ -365,7 +366,7 @@ def inside(args):
     data = Path("/var/lib/postgresql/citus1441-probe")
     data.mkdir()
     shutil.chown(data, "postgres", "postgres")
-    receipt = {"stages": [], "sql_source_commit": SOURCE}
+    receipt = {"status": "running", "stages": [], "sql_source_commit": SOURCE}
     nodes = (("worker", 9701), ("coordinator", 9700))
 
     def pg(command, *extra):
@@ -401,6 +402,12 @@ def inside(args):
             require(actual == expected, "Data changed across migration: " + table)
         require(sql(9700, "SELECT count(*) FROM run_command_on_workers("
                     "'SELECT 1') WHERE success") == "1", "Worker connection failed")
+        require(int(sql(9700, "SELECT count(*) FROM pg_dist_placement "
+                        "WHERE shardid IN (SELECT shardid FROM pg_dist_shard "
+                        "WHERE logicalrelid='distributed_probe'::regclass) "
+                        "AND groupid=(SELECT groupid FROM pg_dist_node "
+                        "WHERE nodeport=9701 AND noderole='primary')")) > 0,
+                "No actual worker shard placements")
 
     def stop():
         for name, _ in nodes:
@@ -450,8 +457,11 @@ def inside(args):
         stop()
         install("new", remove="old")
         require(dependencies() == dependency_versions, "Unexpected dependency version change")
-        sharedir = Path(pg("pg_config", "--sharedir").strip()) / "extension"
         listed = set(run(["dpkg-query", "-L", packages["new"]["name"]], text=True).splitlines())
+        controls = [Path(p) for p in listed
+                    if p == "/usr/share/postgresql/{}/extension/citus.control".format(args.pg)]
+        require(len(controls) == 1, "Cannot identify packaged PostgreSQL extension directory")
+        sharedir = controls[0].parent
         receipt["migration_files"] = provision_sql(evidence / "released-sql", sharedir, listed)
         save("new14.4.1package_and_explicit_released_reverse_file_provenance")
         start()
@@ -493,6 +503,8 @@ def inside(args):
         save("released_reverse_SQL_and_actual14.3.0binary_downgrade_preserved_all_data")
         receipt["status"] = "passed"
     finally:
+        if receipt["status"] != "passed":
+            receipt["status"] = "failed"
         for name, _ in nodes:
             directory = data / name
             if (directory / "postmaster.pid").exists():
