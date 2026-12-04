@@ -1,3 +1,9 @@
+citus (14.4.1.citus-1) stable; urgency=low
+
+  * Official 14.4.1 release of Citus
+
+ -- Ibrahim Halatci <ihalatci@microsoft.com>  Fri, 04 Dec 2026 18:04:33 +0000
+
 citus (14.4.0.citus-1) stable; urgency=low
 
   * Official 14.4.0 release of Citus
