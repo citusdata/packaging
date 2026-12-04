@@ -30,6 +30,7 @@ jobs:
           - debian/trixie
           - ubuntu/noble
           - ubuntu/jammy
+          - ubuntu/resolute
         # arm64 debs are gated behind the DEB_BUILD_MULTI_ARCH repo variable
         # (default OFF -> amd64 only, so the existing release pipeline is unchanged).
         arch: ${{ fromJSON(vars.DEB_BUILD_MULTI_ARCH == 'true' && '["amd64", "arm64"]' || '["amd64"]') }}
@@ -66,6 +67,11 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y libcurl4-openssl-dev libssl-dev python3-testresources
+
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
 
       - name: Install python requirements
         run: python -m pip install -r tools/packaging_automation/requirements.txt

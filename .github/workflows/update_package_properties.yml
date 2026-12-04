@@ -57,6 +57,11 @@ jobs:
           git config --global user.email "${{ github.event.inputs.microsoft_email }}" && \
           git config --global user.name "${{ github.event.inputs.name }}"
 
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+
       - name: Install python requirements
         run: python -m pip install -r tools/packaging_automation/requirements.txt
 
