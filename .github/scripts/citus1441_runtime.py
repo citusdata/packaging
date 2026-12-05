@@ -271,6 +271,58 @@ def fixture_file(context, suite, output):
     return fixture
 
 
+def arm_fixture(context, fixture, suite, output):
+    original = fixture.read_bytes()
+    installer = b"&& curl -s https://install.citusdata.com/community/deb.sh | bash"
+    package = b"postgresql-${PG_MAJOR}-citus-${CITUS_MAJOR_VERSION}=${CITUS_VERSION}.citus-${FANCY}"
+    require(original.count(installer) == 1 and original.count(package) == 1,
+            "Unexpected pinned fixture installation commands")
+    setup = (
+        "&& test \"$(dpkg --print-architecture)\" = arm64 \\\n"
+        "    && curl -fsSL https://www.postgresql.org/media/keys/ACCC4CF8.asc -o /tmp/pgdg.asc \\\n"
+        "    && gpg --batch --with-colons --show-keys /tmp/pgdg.asc "
+        "| grep -Fx 'fpr:::::::::B97B0AFCAA1A47F044F244A07FCC7D46ACCC4CF8:' \\\n"
+        "    && gpg --batch --dearmor -o /usr/share/keyrings/citus1441-pgdg.gpg /tmp/pgdg.asc \\\n"
+        "    && printf '%s\\n' 'deb [arch=arm64 signed-by=/usr/share/keyrings/citus1441-pgdg.gpg] "
+        "https://apt.postgresql.org/pub/repos/apt/ " + suite + "-pgdg main' "
+        "> /etc/apt/sources.list.d/pgdg.list \\\n"
+        "    && printf '%s\\n' 'deb [arch=arm64 signed-by=/usr/share/keyrings/citus1441-community.gpg] "
+        + REPO + distro(suite) + "/ " + suite + " main' "
+        "> /etc/apt/sources.list.d/citusdata_community.list \\\n"
+        "    && apt-get update"
+    ).encode()
+    copies = (b"COPY citus1441-apt/repository-key.gpg /usr/share/keyrings/citus1441-community.gpg\n"
+              b"COPY citus1441-apt/old.deb /tmp/citus1441-old.deb\n")
+    require(original.count(b"# install Citus\n") == 1, "Unexpected fixture install section")
+    adapted = original.replace(b"# install Citus\n", b"# install Citus\n" + copies, 1)
+    adapted = adapted.replace(installer, setup, 1).replace(package, b"/tmp/citus1441-old.deb", 1)
+    inputs = context / "citus1441-apt"
+    inputs.mkdir()
+    for name in ("repository-key.gpg", "old.deb"):
+        shutil.copyfile(output / name, inputs / name)
+    path = output / "Dockerfile.native-arm64"
+    path.write_bytes(adapted)
+    (output / "arm-fixture-provenance.json").write_text(json.dumps({
+        "pinned_tools": TOOLS, "source_sha256": sha256(original),
+        "adapted_sha256": sha256(adapted),
+        "changes": "Explicit signed ARM Citus/PGDG APT setup and authenticated local baseline DEB; all other fixture bytes/pins unchanged",
+        "repository_key_sha256": sha256((inputs / "repository-key.gpg").read_bytes()),
+        "baseline_deb_sha256": sha256((inputs / "old.deb").read_bytes()),
+    }, indent=2) + "\n")
+    return path
+
+
+def update_extensions(sql, version):
+    require(version in ("14.4-1", "14.3-1"), "Unapproved SQL version")
+    columnar = "ALTER EXTENSION citus_columnar UPDATE TO '{}'".format(version)
+    if version == "14.3-1":
+        sql(9700, columnar)
+    for port in (9700, 9701):
+        sql(port, "ALTER EXTENSION citus UPDATE TO '{}'".format(version))
+    if version == "14.4-1":
+        sql(9700, columnar)
+
+
 def host(args):
     require((args.suite, args.arch) in TARGETS and args.pg in (16, 17, 18), "Wrong case")
     require(platform.machine() == {"amd64": "x86_64", "arm64": "aarch64"}[args.arch],
@@ -306,6 +358,8 @@ def host(args):
     label = "io.citus1441.probe"
     context = args.fixtures.resolve() / "test-images"
     fixture = fixture_file(context, args.suite, root)
+    if args.arch == "arm64":
+        fixture = arm_fixture(context, fixture, args.suite, root)
     try:
         with (root / "docker-build.log").open("w") as log:
             subprocess.run([
@@ -468,9 +522,7 @@ def inside(args):
         receipt["migration_files"] = provision_sql(evidence / "released-sql", sharedir, listed)
         save("new14.4.1package_and_explicit_released_reverse_file_provenance")
         start()
-        for _, port in nodes:
-            sql(port, "ALTER EXTENSION citus UPDATE TO '14.4-1'; "
-                "ALTER EXTENSION citus_columnar UPDATE TO '14.4-1'")
+        update_extensions(sql, "14.4-1")
         check_versions("14.4.1", "14.4-1")
         check_data(100)
         sql(9700, "INSERT INTO distributed_probe SELECT id,'row-'||id FROM generate_series(101,200) id; "
@@ -494,9 +546,7 @@ def inside(args):
         for _, port in nodes:
             sql(port, "DROP DATABASE fresh1441")
         save("fresh14.4.1_default_SQL14.4-1_and_distributed_runtime")
-        for _, port in nodes:
-            sql(port, "ALTER EXTENSION citus UPDATE TO '14.3-1'; "
-                "ALTER EXTENSION citus_columnar UPDATE TO '14.3-1'")
+        update_extensions(sql, "14.3-1")
         stop()
         install("old", remove="new")
         require(dependencies() == dependency_versions, "Reverse changed dependencies")
