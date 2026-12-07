@@ -29,14 +29,17 @@
 #   build_tdigest_focal                                   # latest for PG11..16
 #   TDIGEST_VERSION=<version> build_tdigest_focal          # specific release
 #   PG_VERSIONS="15 16" RUN_TESTS=1 build_tdigest_focal
+#   PG_DEBS_DIR=/pg-debs PG_VERSIONS="13 14 15 16" build_tdigest_focal
+#   PG_DEBS_DIR=/pg-debs build_tdigest_focal               # archive PG11-12, custom PG13-16
 
 set -euo pipefail
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 # ----------------------------------------------------------------------------
 # Inputs (override via env)
 # ----------------------------------------------------------------------------
 # Validate inputs and resolve latest before doing any package installation.
-resolved="$(bash "$(dirname "${BASH_SOURCE[0]}")/resolve_tdigest_focal")"
+resolved="$(bash "${SCRIPT_DIR}/resolve_tdigest_focal")"
 while IFS='=' read -r key value; do
   export "${key}=${value}"
 done <<< "${resolved}"
@@ -57,6 +60,10 @@ RUN_TESTS="${RUN_TESTS:-0}"
 
 OUTPUT_DIR="${OUTPUT_DIR:-/packages/focal/tdigest}"
 WORK="${WORK_DIR:-/build}"
+if [ -n "${PG_DEBS_DIR:-}" ]; then
+  PG_DEBS_DIR="$(cd "${PG_DEBS_DIR}" && pwd)"
+  export PG_DEBS_DIR
+fi
 
 export DEBEMAIL="${DEBEMAIL:-packaging@citusdata.com}"
 export DEBFULLNAME="${DEBFULLNAME:-Citus Data}"
@@ -75,6 +82,9 @@ cd "${WORK}/packaging"
 
 echo "==> [1/6] Fetch archived focal debian/ packaging"
 apt-get update
+if [ -n "${PG_DEBS_DIR:-}" ]; then
+  bash "${SCRIPT_DIR}/install_focal_pg_debs"
+fi
 # apt-get source validates against the archive's signed Release file.
 apt-get source "tdigest${PACKAGING_SRC_VERSION:+=$PACKAGING_SRC_VERSION}"
 PKG_DIR="$(find "${WORK}/packaging" -maxdepth 1 -type d -name 'tdigest-*' -exec test -d '{}/debian' \; -print | head -1)"
@@ -134,6 +144,20 @@ echo "==> [4/6] Target PostgreSQL majors: ${PG_VERSIONS}"
 # debian/control.in so only the requested majors are declared and built.
 read -r -a majors <<< "${PG_VERSIONS}"
 printf '%s\n' "${majors[@]}" > debian/pgversions
+if [ -n "${PG_DEBS_DIR:-}" ]; then
+  # The archive's -all metapackages pull in PG17, whose libraries conflict with
+  # the held custom package set. Keep the build tools and only requested majors.
+  PG_VERSIONS="${PG_VERSIONS}" perl -0pi -e '
+    my @majors = split " ", $ENV{PG_VERSIONS};
+    my $dev = join(", ", "postgresql-common-dev",
+      map { "postgresql-server-dev-$_" } @majors);
+    my $servers = join(", ", map { "postgresql-$_ <!nocheck>" } @majors);
+    s/^([ \t]*)postgresql-server-dev-all,[ \t]*$/${1}${dev},/mg == 1
+      or die "ERROR: expected one postgresql-server-dev-all dependency in debian/control.in\n";
+    s/^([ \t]*)postgresql-all[ \t]+<!nocheck>,[ \t]*$/${1}${servers},/mg == 1
+      or die "ERROR: expected one postgresql-all <!nocheck> dependency in debian/control.in\n";
+  ' debian/control.in
+fi
 pg_buildext updatecontrol
 echo "    binary packages now declared:"
 grep '^Package:' debian/control | sed 's/^/      /'
@@ -164,7 +188,13 @@ mk-build-deps --install --remove \
   debian/control
 
 echo "==> [6/6] Build binary packages (DEB_BUILD_OPTIONS='${BUILD_OPTIONS}')"
+if [ -n "${PG_DEBS_DIR:-}" ]; then
+  bash "${SCRIPT_DIR}/install_focal_pg_debs" verify
+fi
 dpkg-buildpackage -b -uc -us
+if [ -n "${PG_DEBS_DIR:-}" ]; then
+  bash "${SCRIPT_DIR}/install_focal_pg_debs" verify
+fi
 
 echo "==> Stage artifacts for validation"
 STAGING_DIR="${WORK}/artifacts"
@@ -218,6 +248,11 @@ done
 printf '%s\n' "${resolved}" > "${STAGING_DIR}/tdigest-source.env"
 printf '%s\n' "PACKAGING_SRC_VERSION=${PACKAGING_SRC_VERSION}" \
   "TARGET_VERSION=${TARGET_VERSION}" >> "${STAGING_DIR}/tdigest-source.env"
+for v in ${PG_VERSIONS}; do
+  pg_build_version="$(dpkg-query -W -f='${Version}' "postgresql-server-dev-${v}")"
+  printf 'PG%s_BUILD_VERSION=%s\n' "${v}" "${pg_build_version}" \
+    >> "${STAGING_DIR}/tdigest-source.env"
+done
 
 echo "==> Replace previous tdigest artifacts in ${OUTPUT_DIR}"
 # Touch the persistent output only after the entire new set passes validation.

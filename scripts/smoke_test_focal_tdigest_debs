@@ -22,6 +22,7 @@
 #   EXPECTED_TDIGEST    expected extension version             (required)
 #   OLD_TDIGEST         PGDG baseline override (default newest compatible runtime/dbgsym pair)
 #   PGDG_ARCHIVE_SUITE  archive suite to enable                (default focal-pgdg)
+#   PG_DEBS_DIR         optional custom PG13-16 artifact directory (PG11-12 use the archive)
 
 set -euo pipefail
 
@@ -68,6 +69,10 @@ curl -fsSL https://www.postgresql.org/media/keys/ACCC4CF8.asc \
 echo "deb [signed-by=/usr/share/keyrings/pgdg-archive.gpg] ${PGDG_ARCHIVE_URL} ${PGDG_ARCHIVE_SUITE} main 11 12 13 14 15 16" \
   > /etc/apt/sources.list.d/pgdg-archive.list
 apt-get update -qq
+
+if [ -n "${PG_DEBS_DIR:-}" ]; then
+  bash "$(dirname "${BASH_SOURCE[0]}")/install_focal_pg_debs"
+fi
 
 # Resolve before installing our packages so their versions cannot influence the
 # APT candidates. Prefer a genuine extension upgrade; fall back to same-version
@@ -140,12 +145,17 @@ check_percentile() {
 }
 
 note "[3/6] Scenario A: clean install"
-for v in ${PG_VERSIONS}; do
-  apt-get install -y -qq "postgresql-${v}" >/dev/null 2>&1
-done
+if [ -z "${PG_DEBS_DIR:-}" ]; then
+  for v in ${PG_VERSIONS}; do
+    apt-get install -y -qq "postgresql-${v}" >/dev/null 2>&1
+  done
+fi
 dpkg -i "${debs[@]}" || apt-get --fix-broken install -y
 if ! apt-get --fix-broken install -y >/dev/null 2>&1; then
   err "apt --fix-broken install failed after clean install"
+fi
+if [ -n "${PG_DEBS_DIR:-}" ]; then
+  bash "$(dirname "${BASH_SOURCE[0]}")/install_focal_pg_debs" verify
 fi
 
 for v in ${PG_VERSIONS}; do
@@ -186,6 +196,9 @@ if [ "${#upgrade_majors[@]}" -gt 0 ]; then
   dpkg -i "${debs[@]}" || apt-get --fix-broken install -y
   if ! apt-get --fix-broken install -y >/dev/null 2>&1; then
     err "apt --fix-broken install failed after upgrade over archived packages"
+  fi
+  if [ -n "${PG_DEBS_DIR:-}" ]; then
+    bash "$(dirname "${BASH_SOURCE[0]}")/install_focal_pg_debs" verify
   fi
 fi
 
