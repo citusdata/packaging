@@ -18,3 +18,9 @@
   historical artifacts, architecture gaps, inventory checks, and actual runtime
   coverage. Verify that downstream runtime tests select the new package
   revision rather than a hardcoded revision 1.
+
+The 13.6.0 baseline has SQL versions `13.6-1` for Citus and `13.5-1`
+for columnar. Both require the target package's reverse scripts down to
+`13.2-1` before the `14.0-1` bridge. Do not rely on files from the replaced
+package. The 15.0.0 target also needs this complete ladder for direct upgrades;
+an intermediate 14.4.1 package upgrade is not required.

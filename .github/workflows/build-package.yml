@@ -115,7 +115,9 @@ jobs:
           --output_validation
 
       - name: Check built extension upgrade paths
-        run: python check_package_upgrade_paths.py --from-version 14.4-1 packages
+        run: |
+          python check_package_upgrade_paths.py --from-version 14.4-1 packages
+          python check_package_upgrade_paths.py --from-version 13.6-1 --columnar-from-version 13.5-1 packages
 
       - name: Publish packages
         run: |
