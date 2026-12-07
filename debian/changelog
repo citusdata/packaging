@@ -1,3 +1,9 @@
+citus (15.0.0.citus-2) stable; urgency=low
+
+  * Include SQL update-path scripts for upgrades from Citus 14.4
+
+ -- ibrahim halatci <ihalatci@microsoft.com>  Mon, 07 Dec 2026 17:39:04 +0000
+
 citus (15.0.0.citus-1) stable; urgency=low
 
   * Official 15.0.0 release of Citus with PostgreSQL 19 support

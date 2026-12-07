@@ -66,7 +66,7 @@ jobs:
       - name: Install package dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y libcurl4-openssl-dev libssl-dev python3-testresources
+          sudo apt-get install -y libcurl4-openssl-dev libssl-dev python3-testresources rpm2cpio cpio
 
       - name: Set up Python
         uses: actions/setup-python@v6
@@ -114,6 +114,9 @@ jobs:
           --input_files_dir "$(pwd)" \
           --output_validation
 
+      - name: Check built extension upgrade paths
+        run: python check_package_upgrade_paths.py --from-version 14.4-1 packages
+
       - name: Publish packages
         run: |
           python -m  tools.packaging_automation.upload_to_package_cloud \
@@ -140,7 +143,7 @@ jobs:
         id: set_version
         run: |
           source pkgvars
-          version=${pkglatest%.citus-1}
+          version=${pkglatest%.citus-*}
           echo ::set-output name=version::${version}
       - name: Trigger package tests
         run: |

@@ -9,7 +9,7 @@ Name:		%{sname}%{?pkginfix}_%{pgmajorversion}
 Provides:	%{sname}_%{pgmajorversion}
 Conflicts:	%{sname}_%{pgmajorversion}
 Version:	15.0.0.citus
-Release:	1%{dist}
+Release:	2%{dist}
 License:	AGPLv3
 Group:		Applications/Databases
 Source0:	https://github.com/citusdata/citus/archive/v15.0.0.tar.gz
@@ -49,6 +49,8 @@ make %{?_smp_mflags}
 
 %install
 %make_install
+%{__make} -C src/backend/distributed install-downgrades DESTDIR=%{buildroot}
+%{__make} -C src/backend/columnar install-downgrades DESTDIR=%{buildroot}
 # Install documentation with a better name:
 %{__mkdir} -p %{buildroot}%{pginstdir}/doc/extension
 %{__cp} README.md %{buildroot}%{pginstdir}/doc/extension/README-%{sname}.md
@@ -112,6 +114,9 @@ fi
 %doc %{pginstdir}/doc/extension/NOTICE-%{sname}
 
 %changelog
+* Mon Dec 07 2026 - ibrahim halatci <ihalatci@microsoft.com> 15.0.0.citus-2
+- Include SQL update-path scripts for upgrades from Citus 14.4
+
 * Fri Dec 04 2026 - ibrahim halatci <ihalatci@microsoft.com> 15.0.0.citus-1
 - Official 15.0.0 release of Citus with PostgreSQL 19 support
 
