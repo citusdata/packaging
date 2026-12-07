@@ -27,15 +27,22 @@
 #   EXPECTED_POSTGIS    expected postgis_lib_version()         (default 3.6.4)
 #   OLD_POSTGIS         PGDG version to upgrade from in test B (default 3.5.3+dfsg-1~exp1.pgdg20.04+1)
 #   PGDG_ARCHIVE_SUITE  archive suite to enable                (default focal-pgdg)
+#   PG_DEBS_DIR         optional custom PG13-16 artifact directory (PG12 uses the archive)
 
-set -uo pipefail
+set -euo pipefail
 
 DEBS_DIR="${DEBS_DIR:-/debs}"
-PG_VERSIONS="${PG_VERSIONS:-12 13 14 15 16}"
+export PG_VERSIONS="${PG_VERSIONS:-12 13 14 15 16}"
 EXPECTED_POSTGIS="${EXPECTED_POSTGIS:-3.6.4}"
 OLD_POSTGIS="${OLD_POSTGIS:-3.5.3+dfsg-1~exp1.pgdg20.04+1}"
 PGDG_ARCHIVE_SUITE="${PGDG_ARCHIVE_SUITE:-focal-pgdg}"
 PGDG_ARCHIVE_URL="${PGDG_ARCHIVE_URL:-https://apt-archive.postgresql.org/pub/repos/apt}"
+for v in ${PG_VERSIONS}; do
+  case "${v}" in
+    12|13|14|15|16) ;;
+    *) echo "ERROR: unsupported PostgreSQL major '${v}'; supported range is 12-16" >&2; exit 1 ;;
+  esac
+done
 
 export DEBIAN_FRONTEND=noninteractive
 export LANG=C.UTF-8
@@ -69,7 +76,22 @@ echo "deb [signed-by=/usr/share/keyrings/pgdg-archive.gpg] ${PGDG_ARCHIVE_URL} $
 sed -i 's/^# deb \(.*universe\)/deb \1/' /etc/apt/sources.list
 apt-get update -qq
 
+if [ -n "${PG_DEBS_DIR:-}" ]; then
+  bash "$(dirname "${BASH_SOURCE[0]}")/install_focal_pg_debs"
+fi
+
 psql_v() { su postgres -c "psql --cluster $1/main -qtAX -c \"$2\"" 2>&1; }
+
+check_packages() {
+  local v="$1" package expected actual
+  for package in "postgresql-${v}-postgis-3" "postgresql-${v}-postgis-3-dbgsym"; do
+    expected="$(dpkg-deb -f "${DEBS_DIR}/${package}"_*.deb Version)"
+    actual="$(dpkg-query -W -f='${Status} ${Version}' "${package}")"
+    if [ "${actual}" != "install ok installed ${expected}" ]; then
+      err "${package}: '${actual}' (expected installed ${expected})"
+    fi
+  done
+}
 
 ensure_cluster() {
   pg_lsclusters -h | awk '{print $1"/"$2}' | grep -qx "$1/main" \
@@ -78,15 +100,21 @@ ensure_cluster() {
 }
 
 note "[3/6] Scenario A: clean install"
-for v in ${PG_VERSIONS}; do
-  apt-get install -y -qq postgresql-${v} >/dev/null 2>&1
-done
-dpkg -i --force-all "${DEBS_DIR}"/*.deb >/dev/null 2>&1
+if [ -z "${PG_DEBS_DIR:-}" ]; then
+  for v in ${PG_VERSIONS}; do
+    apt-get install -y -qq postgresql-${v}
+  done
+fi
+dpkg -i "${debs[@]}" || apt-get --fix-broken install -y
 if ! apt-get --fix-broken install -y >/dev/null 2>&1; then
   err "apt --fix-broken install failed after clean install"
 fi
+if [ -n "${PG_DEBS_DIR:-}" ]; then
+  bash "$(dirname "${BASH_SOURCE[0]}")/install_focal_pg_debs" verify
+fi
 
 for v in ${PG_VERSIONS}; do
+  check_packages "${v}"
   ensure_cluster "${v}"
   psql_v "${v}" "CREATE EXTENSION postgis;" >/dev/null 2>&1
   lib="$(psql_v "${v}" "SELECT postgis_lib_version();")"
@@ -108,13 +136,16 @@ for v in ${PG_VERSIONS}; do
   apt-get install -y -qq --allow-downgrades \
     postgresql-${v}-postgis-3=${OLD_POSTGIS} \
     postgresql-${v}-postgis-3-dbgsym=${OLD_POSTGIS} \
-    postgresql-${v}-postgis-3-scripts=${OLD_POSTGIS} >/dev/null 2>&1
+    postgresql-${v}-postgis-3-scripts=${OLD_POSTGIS}
 done
 
-# Mirrors how consumers apply the set: force-all dpkg, then let apt settle.
-dpkg -i --force-all "${DEBS_DIR}"/*.deb >/dev/null 2>&1
+# Install runtime and symbols together, then let apt settle dependencies.
+dpkg -i "${debs[@]}" || apt-get --fix-broken install -y
 if ! apt-get --fix-broken install -y >/dev/null 2>&1; then
   err "apt --fix-broken install failed after upgrade over ${OLD_POSTGIS}"
+fi
+if [ -n "${PG_DEBS_DIR:-}" ]; then
+  bash "$(dirname "${BASH_SOURCE[0]}")/install_focal_pg_debs" verify
 fi
 
 leftover="$(dpkg -l | awk '/postgresql-[0-9]+-postgis-3-scripts/ && $1=="ii" {print $2}')"
@@ -122,6 +153,7 @@ leftover="$(dpkg -l | awk '/postgresql-[0-9]+-postgis-3-scripts/ && $1=="ii" {pr
 
 note "[5/6] Verifying the extension works after upgrade"
 for v in ${PG_VERSIONS}; do
+  check_packages "${v}"
   ensure_cluster "${v}"
   out="$(psql_v "${v}" "CREATE EXTENSION postgis;")"
   ext="$(psql_v "${v}" "SELECT extversion FROM pg_extension WHERE extname='postgis';")"
