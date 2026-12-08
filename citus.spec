@@ -49,8 +49,8 @@ make %{?_smp_mflags}
 
 %install
 %make_install
-%{__make} -C src/backend/distributed install-downgrades DESTDIR=%{buildroot}
 %{__make} -C src/backend/columnar install-downgrades DESTDIR=%{buildroot}
+%{__make} -C src/backend/distributed install-downgrades DESTDIR=%{buildroot}
 # Install documentation with a better name:
 %{__mkdir} -p %{buildroot}%{pginstdir}/doc/extension
 %{__cp} README.md %{buildroot}%{pginstdir}/doc/extension/README-%{sname}.md
