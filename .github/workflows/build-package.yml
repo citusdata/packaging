@@ -140,7 +140,7 @@ jobs:
         id: set_version
         run: |
           source pkgvars
-          version=${pkglatest%.citus-1}
+          version=${pkglatest%.citus-*}
           echo ::set-output name=version::${version}
       - name: Trigger package tests
         run: |

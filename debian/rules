@@ -28,6 +28,8 @@ override_dh_auto_configure:
 
 override_dh_auto_install:
 	+pg_buildext install build-%v postgresql-%v-citus
+	+pg_buildext run $(MAKE) -C build-%v/src/backend/columnar install-downgrades DESTDIR="$(CURDIR)/debian/postgresql-%v-citus"
+	+pg_buildext run $(MAKE) -C build-%v/src/backend/distributed install-downgrades DESTDIR="$(CURDIR)/debian/postgresql-%v-citus"
 
 %:
 	dh $@
