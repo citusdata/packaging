@@ -16,11 +16,10 @@ pgxnurl='https://manager.pgxn.org/upload'
 archive=$1
 
 
-echo "Password: ${PGXN_PASSWORD}"
 echo "User: ${pgxnuser}"
 
 # TODO: use pgxnclient in Travis to only release on new versions
-httpcode=$(curl -sL -u "${pgxnuser}:${PGXN_PASSWORD}" \
+httpcode=$(curl -q -sSL -u "${pgxnuser}:${PGXN_PASSWORD}" \
            -F "archive=@${archive};type=application/zip" \
            -o /dev/null -w '%{http_code}' "${pgxnurl}")
 
