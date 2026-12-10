@@ -18,6 +18,8 @@ jobs:
     if: github.ref == 'refs/heads/pgxn-citus'
     name: Actual Release on PGXN
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     steps:
       - name: Check out the repo
         uses: actions/checkout@v3
@@ -26,7 +28,7 @@ jobs:
           MAIN_BRANCH: pgxn-citus
           PGXN_USERNAME: ${{ secrets.PGXN_USER_NAME }}
           PGXN_PASSWORD: ${{ secrets.PGXN_PASSWORD }}
-          GITHUB_TOKEN: ${{ secrets.GH_TOKEN }}
+          GITHUB_TOKEN: ${{ github.token }}
         shell: bash
         run: |
           sudo apt install -y  zip
