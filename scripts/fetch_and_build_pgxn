@@ -52,7 +52,7 @@ if [ -z "${pkglatest}" ]; then
     exit $noinput
 fi
 
-echo "header=\"Authorization: token ${GITHUB_TOKEN}\"" > ~/.curlrc
+curl_options=(-q --fail --silent --show-error --header "Authorization: token ${GITHUB_TOKEN}")
 
 repopath="citusdata/${hubproj}"
 
@@ -61,14 +61,14 @@ case "${1}" in
         packageversion=${pkglatest%-*}
         releasetag="v${packageversion/'~'/-}"
 
-        gitsha=$(curl -s "https://api.github.com/repos/${repopath}/git/refs/tags/${releasetag}" | \
+        gitsha=$(curl "${curl_options[@]}" "https://api.github.com/repos/${repopath}/git/refs/tags/${releasetag}" | \
                  jq -r '.object.sha')
         if [ "${gitsha}" == 'null' ]; then
             echo "$0: could not determine commit for git tag ${releasetag}" >&2
             exit $failure
         fi
 
-        verified=$(curl -sH 'Accept:application/vnd.github.cryptographer-preview+sha' \
+        verified=$(curl "${curl_options[@]}" -H 'Accept:application/vnd.github.cryptographer-preview+sha' \
                    "https://api.github.com/repos/${repopath}/git/tags/${gitsha}" | \
                    jq -r '.verification.verified')
         if [ "${verified}" != 'true' ]; then
@@ -86,7 +86,7 @@ tarballpath="${builddir}/${pkgname}_${packageversion}.orig.tar.gz"
 packagepath="${builddir}/${pkgname}-${packageversion}"
 finalpath="${packagepath}.zip"
 
-curl -sL "https://api.github.com/repos/${repopath}/tarball/${gitsha}" \
+curl "${curl_options[@]}" -L "https://api.github.com/repos/${repopath}/tarball/${gitsha}" \
      -o "${tarballpath}"
 
 mkdir -p "${packagepath}"
@@ -94,8 +94,6 @@ tar xf "${tarballpath}" -C "${packagepath}" --strip-components 1
 
 cp "${builddir}/META.json" "${packagepath}/META.json"
 
-# remove extraneous slashes: zip doesn't like them
-zip -qr "${finalpath//\/\//\/}" "${packagepath//\/\//\/}"
-
-rm ~/.curlrc
+# Keep the distribution directory at the archive root.
+zip -qry "${finalpath}" "${pkgname}-${packageversion}"
 
