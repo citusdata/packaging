@@ -43,7 +43,6 @@ jobs:
           - almalinux,8
           - almalinux,9
         POSTGRES_VERSION:
-          - 14
           - 15
           - 16
           - 17

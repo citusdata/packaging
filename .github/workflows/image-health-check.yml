@@ -45,7 +45,6 @@ jobs:
           - almalinux,8
           - almalinux,9
         POSTGRES_VERSION:
-          - 14
           - 15
           - 16
           - 17
@@ -103,4 +102,3 @@ jobs:
         env:
           PACKAGING_IMAGE_PLATFORM: "${{matrix.TARGET_PLATFORM}}"
           POSTGRES_VERSION: ${{ matrix.POSTGRES_VERSION }}
-
