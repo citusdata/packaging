@@ -9,7 +9,7 @@
 set -euo pipefail
 IFS=$'\n\t'
 
-pgversions='14 15 16 17 18 19'
+pgversions='15 16 17 18 19'
 topdir="$( cd "$( dirname "${BASH_SOURCE[0]}" )" && pwd )"
 dockerfiles_dir="${topdir}/dockerfiles"
 
@@ -60,7 +60,6 @@ elif [[ "${os}" = 'centos' ]] || [[ "${os}" = 'oraclelinux' ]] || [[ "${os}" = '
         if { [[ "${os}" = 'centos' ]] || [[ "${os}" = 'oraclelinux' ]]; } && \
              [[ "${release}" = '6' ]] && [[ "${pgversion}" = '13' ]]; then
             # CentOS and OracleLinux 6 doesn't have pg13 packages yet.
-            # So skip building docker images for them.
             continue
         fi
         pgshort=${pgversion//./}
